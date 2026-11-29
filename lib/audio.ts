@@ -9,6 +9,11 @@ const CHORDS = [
   [48, 52, 55, 59], // Cmaj7
   [55, 59, 62, 65], // G7
 ];
+// 32 eighth-notes (4 bars) of whistle melody over Am7 Fmaj7 Cmaj7 G7; 0 = rest
+const LEAD = [
+  81, 0, 84, 81, 79, 0, 76, 0,  77, 0, 81, 77, 76, 0, 72, 0,
+  79, 0, 84, 79, 76, 0, 79, 0,  74, 0, 77, 79, 83, 0, 0, 0,
+];
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 export class BeatEngine {
@@ -24,6 +29,9 @@ export class BeatEngine {
   private anchorTime = 0;
   private anchorBeat = 0;
   running = false;
+  /** when true a woodblock marks every beat (the beats the player speaks on) */
+  accent = false;
+  melody = true;
 
   constructor() {
     const AC = window.AudioContext || (window as any).webkitAudioContext;
@@ -91,6 +99,8 @@ export class BeatEngine {
     if (inBar === 0 || inBar === 5) this.kick(t);
     if (inBar === 2 || inBar === 6) this.snare(t);
     this.hat(t, step % 2 === 0 ? 0.12 : 0.06);
+    if (this.accent && step % 2 === 0) this.block(t);
+    if (this.melody) { const n = LEAD[step % LEAD.length]; if (n) this.whistle(n, t, this.beatSec * 0.45); }
     if (inBar === 0) this.chord(CHORDS[Math.floor(step / 8) % CHORDS.length], t, this.beatSec * 4);
   }
 
@@ -123,6 +133,22 @@ export class BeatEngine {
     const g = this.ctx.createGain(); this.env(g, t, vol, 0.05);
     s.connect(f).connect(g).connect(this.music);
     s.start(t, Math.random() * 0.5); s.stop(t + 0.06);
+  }
+
+  private block(t: number) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.04);
+    this.env(g, t, 0.35, 0.07);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.09);
+  }
+
+  /** playful whistle lead (sine + vibrato) */
+  private whistle(note: number, t: number, dur: number) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain(), lfo = this.ctx.createOscillator(), lg = this.ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(midi(note) * 0.97, t); o.frequency.exponentialRampToValueAtTime(midi(note), t + 0.04);
+    lfo.frequency.value = 6; lg.gain.value = 9; lfo.connect(lg).connect(o.frequency);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.11, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.music); o.start(t); lfo.start(t); o.stop(t + dur + 0.02); lfo.stop(t + dur + 0.02);
   }
 
   private chord(notes: number[], t: number, dur: number) {

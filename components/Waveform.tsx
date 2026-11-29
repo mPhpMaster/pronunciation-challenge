@@ -36,7 +36,7 @@ export default function Waveform({ analyser, level, active }: { analyser: Analys
         const a = Math.min(1, amp(i));
         const bh = Math.max(3, a * h * 0.95);
         const x = i * (bw + gap), y = (h - bh) / 2;
-        g.fillStyle = active ? `hsla(${170 + a * 120}, 95%, ${55 + a * 15}%, ${0.45 + a * 0.55})` : 'rgba(255,255,255,0.15)';
+        g.fillStyle = active ? `rgba(253, 224, 71, ${0.55 + a * 0.45})` : 'rgba(255,255,255,0.35)';
         g.beginPath(); (g as any).roundRect ? (g as any).roundRect(x, y, bw, bh, bw / 2) : g.rect(x, y, bw, bh); g.fill();
       }
       raf = requestAnimationFrame(draw);

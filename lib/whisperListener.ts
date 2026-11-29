@@ -5,7 +5,7 @@
 export type TranscriptHandler = (text: string, isFinal: boolean) => void;
 
 const SR = 16000;
-const MAX_SEC = 4;
+const MAX_SEC = 12;
 const FRAME = 320; // 20 ms @16k
 const SILENCE_MS = 450;
 const MIN_SPEECH_MS = 200;
@@ -41,6 +41,9 @@ export class WhisperListener {
   threshold: number | null = null;
   /** Send rolling partial passes while speaking. Off on WASM: each pass is slow and starves the final one. */
   partials = true;
+  /** Manual mode (rounds): just record; the game calls flush() when the round's 8 beats are over. */
+  manual = false;
+  private voicedMs = 0;
   /** performance.now() of the last voiced frame or partial result */
   lastActivity = 0;
   get busy() { return this.speaking || this.inflight; }
@@ -53,7 +56,8 @@ export class WhisperListener {
       if (d.type !== 'result') return;
       this.inflight = false;
       const [g] = String(d.id).split(':').map(Number);
-      if (g !== this.gen || !this.active || !d.text) return;
+      if (g !== this.gen || !this.active) return;
+      if (!d.text) { if (d.final) this.onTranscript('', true); return; }
       this.lastActivity = performance.now();
       this.onTranscript(d.text, !!d.final);
     };
@@ -87,6 +91,7 @@ export class WhisperListener {
 
   /** Forget audio of the previous word. */
   nextWord() {
+    this.voicedMs = 0;
     this.gen++; this.len = 0; this.speaking = false; this.speechMs = 0; this.silenceMs = 0; this.speechStart = -1;
   }
 
@@ -134,6 +139,8 @@ export class WhisperListener {
       if (!this.speaking) this.speechMs = Math.max(0, this.speechMs - 20);
     }
 
+    if (voiced) this.voicedMs += 20;
+    if (this.manual) return;
     const now = performance.now();
     if (this.speaking) {
       const utterMs = ((this.len - this.speechStart) / SR) * 1000;
@@ -145,6 +152,14 @@ export class WhisperListener {
         this.send(false);
       }
     }
+  }
+
+  /** Transcribe everything recorded since nextWord() as one final pass. */
+  flush() {
+    if (this.voicedMs < 120 || this.len < SR * 0.3) { this.onTranscript('', true); return; }
+    const audio = this.buf.slice(0, this.len);
+    this.inflight = true;
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
   }
 
   private send(final: boolean) {

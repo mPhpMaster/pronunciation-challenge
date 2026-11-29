@@ -44,7 +44,7 @@ export default function Calibration(props: {
       const now = performance.now();
       if (meterRef.current) {
         meterRef.current.style.width = `${meterPos(rms) * 100}%`;
-        meterRef.current.style.backgroundColor = rms > thrRef.current ? '#34d399' : '#64748b';
+        meterRef.current.style.backgroundColor = rms > thrRef.current ? '#34d399' : '#fde047';
       }
       if (rms > thrRef.current) { peakSeen.current = Math.max(peakSeen.current, rms); setVoiceOk(true); }
       if (phase === 'silence') {
@@ -69,39 +69,39 @@ export default function Calibration(props: {
   const heardOk = props.heard.trim().length > 0;
   return (
     <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
-      <h2 className="text-3xl font-black">معايرة الميكروفون 🎚️</h2>
-      <p className="text-white/60 max-w-sm min-h-[3rem]">
+      <h2 className="title text-4xl">معايرة الميكروفون 🎚️</h2>
+      <p className="text-white font-bold max-w-sm min-h-[3rem]">
         {step === 'silence' && <>اسكت لحظة… نقيس ضجيج الغرفة ({secs})</>}
         {step === 'speak' && <>الآن قل بصوتك الطبيعي: <b className="text-white text-xl" dir="auto">{props.sayWord}</b> ({secs})</>}
         {step === 'done' && <>تم ✓ جرّب تقول أي كلمة وتأكد أن الشريط يصير أخضر وأن اللعبة تكتب ما قلته.</>}
       </p>
 
       <div className="w-full max-w-sm">
-        <div className="relative h-5 rounded-full bg-white/10 overflow-hidden" dir="ltr">
+        <div className="relative h-5 rounded-full bg-black/40 border-2 border-black overflow-hidden" dir="ltr">
           <div ref={meterRef} className="h-full rounded-full transition-[width] duration-75" style={{ width: 0 }} />
           <div className="absolute top-0 bottom-0 w-0.5 bg-amber-300" style={{ left: `${meterPos(threshold) * 100}%` }} title="حد الالتقاط" />
         </div>
-        <label className="mt-4 block text-sm text-white/60">الحساسية</label>
-        <input type="range" min={0} max={100} dir="ltr" className="w-full accent-cyan-400"
+        <label className="mt-4 block text-sm text-white font-bold">الحساسية</label>
+        <input type="range" min={0} max={100} dir="ltr" className="w-full accent-yellow-300"
           value={Math.round((1 - meterPos(threshold)) * 100)}
           onChange={(e) => onThreshold(clampThreshold(Math.pow(10, ((1 - Number(e.target.value) / 100) * 60 - 60) / 20)))} />
-        <div className="flex justify-between text-xs text-white/40" dir="ltr"><span>أقل</span><span>أعلى</span></div>
+        <div className="flex justify-between text-xs text-white/80" dir="ltr"><span>أقل</span><span>أعلى</span></div>
       </div>
 
       <div className="w-full max-w-sm grid grid-cols-2 gap-2 text-sm">
-        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/50'}`}>{voiceOk ? '✓ المايك يلتقط صوتك' : '… بانتظار صوتك'}</div>
-        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/50'}`} dir="auto">{heardOk ? <>✓ سمعنا: {props.heard}</> : '… لم يُكتب شيء بعد'}</div>
+        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? '✓ المايك يلتقط صوتك' : '… بانتظار صوتك'}</div>
+        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ سمعنا: {props.heard}</> : '… لم يُكتب شيء بعد'}</div>
       </div>
-      <p className="text-xs text-white/40">{props.engineLabel}</p>
+      <p className="text-xs text-white/80">{props.engineLabel}</p>
 
       {props.devices.length > 1 && (
-        <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl bg-white/10 px-3 py-2 text-sm">
+        <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl bg-white text-black border-2 border-black px-3 py-2 text-sm">
           {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-slate-900">{d.label || `ميكروفون ${i + 1}`}</option>)}
         </select>
       )}
       {props.showCloudToggle && (
-        <label className="flex items-center gap-2 text-sm text-white/60">
-          <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-cyan-400" />
+        <label className="flex items-center gap-2 text-sm text-white">
+          <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-yellow-300" />
           إذا لم يُكتب كلامك: جرّب التعرف السحابي بدل التعرف على الجهاز
         </label>
       )}

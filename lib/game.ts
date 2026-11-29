@@ -1,52 +1,104 @@
-import { WORDS } from './words';
+// "Say it on the beat" rules: a level is a family of similar-sounding words shown as pictures.
+// Each round shows 8 tiles; after a 4-beat count-in the highlight moves one tile per beat and
+// the player says each word on its beat. 5 rounds per level, then a new family and a faster beat.
+import { normalize, similarity } from './matcher.mjs';
+import { FAMILIES, type Card, type Family } from './sets';
 
+export type { Card, Family };
 export type Difficulty = 'easy' | 'medium' | 'hard';
-export type Mode = 'progressive' | Difficulty;
-export interface WordEntry { id: number; word: string; phonetic_variants: string[]; difficulty: Difficulty; beats: number }
-export interface Category { category: string; label: string; lang: string; levels: WordEntry[] }
 
-export const CATEGORIES = WORDS.categories;
-
-export const START_BPM = 90;
-export const BPM_STEP = 5;          // +5 BPM ...
-export const CORRECT_PER_STEP = 5;  // ... every 5 correct answers
-export const MAX_BPM = 170;
+export const TILES = 8;
+export const ROUNDS_PER_LEVEL = 5;
+export const INTRO_BEATS = 4;
 export const LIVES = 3;
-/** Extra time allowed after the bar runs out while the player is still talking / the recognizer is still sending results (covers recognition latency). */
-export const LATENCY_GRACE_S = 1.6;
-export const THRESHOLD: Record<Difficulty, number> = { easy: 0.8, medium: 0.8, hard: 0.75 };
-export const BASE_POINTS: Record<Difficulty, number> = { easy: 100, medium: 200, hard: 300 };
+export const START_BPM: Record<Difficulty, number> = { easy: 80, medium: 92, hard: 104 };
+export const BPM_PER_LEVEL = 6;
+export const MAX_BPM = 150;
+/** tiles (out of 8) that must be said correctly, in order, to pass a round */
+export const PASS_TILES: Record<Difficulty, number> = { easy: 5, medium: 6, hard: 8 };
 
-export const bpmFor = (correct: number) => Math.min(MAX_BPM, START_BPM + BPM_STEP * Math.floor(correct / CORRECT_PER_STEP));
-export const levelFor = (correct: number) => Math.floor(correct / CORRECT_PER_STEP) + 1;
+export const bpmFor = (d: Difficulty, level: number) => Math.min(MAX_BPM, START_BPM[d] + BPM_PER_LEVEL * (level - 1));
+export const wordsInLevel = (level: number) => (level <= 2 ? 2 : level <= 5 ? 3 : 4);
 
-export function tierFor(mode: Mode, correct: number): Difficulty {
-  if (mode !== 'progressive') return mode;
-  if (correct < 8) return 'easy';
-  if (correct < 18) return 'medium';
-  return 'hard';
-}
+const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 
-/** Random word picker that avoids repeats until a tier's pool is exhausted. */
-export function makePicker(cat: Category) {
-  const used = new Set<number>();
-  let last = -1;
-  return (tier: Difficulty): WordEntry => {
-    let pool = cat.levels.filter((w) => w.difficulty === tier && !used.has(w.id));
-    if (!pool.length) {
-      cat.levels.filter((w) => w.difficulty === tier).forEach((w) => used.delete(w.id));
-      pool = cat.levels.filter((w) => w.difficulty === tier && w.id !== last);
-    }
-    const w = pool[Math.floor(Math.random() * pool.length)];
-    used.add(w.id); last = w.id;
-    return w;
+/** Endless supply of families for a language; avoids repeats until all were used. */
+export function makeFamilyPicker(lang: string) {
+  const pool = FAMILIES.filter((f) => f.lang === lang);
+  let queue: Family[] = [];
+  return (level: number): Card[] => {
+    const n = wordsInLevel(level);
+    if (!queue.length) queue = shuffle(pool);
+    // prefer a family that has enough words for this level
+    let i = queue.findIndex((f) => f.cards.length >= n);
+    if (i < 0) i = 0;
+    const [fam] = queue.splice(i, 1);
+    return shuffle(fam.cards).slice(0, Math.min(n, fam.cards.length));
   };
 }
 
-export function pointsFor(w: WordEntry, elapsedFrac: number, streak: number) {
-  const speed = Math.round(100 * Math.max(0, 1 - elapsedFrac));
-  const mult = 1 + 0.5 * Math.floor(streak / 5);
-  return Math.round((BASE_POINTS[w.difficulty] + speed) * mult);
+/** 8-tile sequence (indices into cards). Early rounds are regular patterns, later ones random. */
+export function makeRound(nCards: number, round: number): number[] {
+  const order = shuffle([...Array(nCards).keys()]);
+  if (round === 1) return Array.from({ length: TILES }, (_, i) => order[Math.floor(i / 2) % nCards]); // A A B B ...
+  if (round === 2) return Array.from({ length: TILES }, (_, i) => order[i % nCards]);                  // A B A B ...
+  const seq: number[] = [];
+  while (seq.length < TILES) {
+    const c = Math.floor(Math.random() * nCards);
+    const l = seq.length;
+    if (l >= 2 && seq[l - 1] === c && seq[l - 2] === c) continue; // never 3 in a row
+    seq.push(c);
+  }
+  // every word appears at least once
+  for (let c = 0; c < nCards; c++) if (!seq.includes(c)) seq[Math.floor(Math.random() * TILES)] = c;
+  return seq;
+}
+
+/** Which card (index) does a recognised token name? -1 = none. Rhymes must not be confused, so matching is strict. */
+export function classify(token: string, cards: Card[], lang: string): number {
+  const t = normalize(token, lang);
+  if (!t) return -1;
+  for (let i = 0; i < cards.length; i++) {
+    const names = [cards[i].word, ...cards[i].variants].map((x) => normalize(x, lang));
+    if (names.includes(t)) return i;
+  }
+  // tolerant match only for longer words, and only when one card clearly wins
+  if (t.length < 5) return -1;
+  const sims = cards.map((c) => similarity(t, normalize(c.word, lang)));
+  const best = Math.max(...sims);
+  if (best < 0.75 || sims.filter((s) => s === best).length > 1) return -1;
+  return sims.indexOf(best);
+}
+
+export interface Judgement { hits: boolean[]; count: number; heard: number[] }
+
+/** Align what was heard with the expected sequence (longest common subsequence, order matters). */
+export function judge(transcript: string, seq: number[], cards: Card[], lang: string): Judgement {
+  const tokens = String(transcript || '').split(/[\s,.;!?،؛]+/).filter(Boolean).slice(0, 24);
+  const heard: number[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    // two-token names first ("ice cream"), then single tokens
+    const two = i + 1 < tokens.length ? classify(tokens[i] + ' ' + tokens[i + 1], cards, lang) : -1;
+    if (two >= 0 && classify(tokens[i], cards, lang) < 0) { heard.push(two); i++; continue; }
+    const one = classify(tokens[i], cards, lang);
+    if (one >= 0) heard.push(one);
+  }
+  const n = seq.length, m = heard.length;
+  const dp = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = seq[i] === heard[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const hits = new Array<boolean>(n).fill(false);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (seq[i] === heard[j]) { hits[i] = true; i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  return { hits, count: dp[0][0], heard };
+}
+
+export function roundPoints(count: number, onBeat: number, level: number, perfectStreak: number) {
+  return (count * 10 + onBeat * 5 + (count === TILES ? 50 : 0)) * level * (1 + Math.min(perfectStreak, 5) * 0.2);
 }
 
 export const IN_APP_BROWSER = /FBAN|FBAV|FB_IAB|Instagram|TikTok|musical_ly|BytedanceWebview|Snapchat|Line\/|Twitter|LinkedInApp|GSA\//i;

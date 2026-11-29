@@ -2,26 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body { background: #07070d; color: #fff; }
-body { font-family: var(--font-cairo), var(--font-inter), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
-h2[dir="auto"] { font-family: var(--font-inter), var(--font-cairo), system-ui, sans-serif; }
+html, body { background: #7c3aed; color: #fff; }
+body { font-family: var(--font-baloo), var(--font-cairo), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+.emoji { font-family: var(--font-emoji), 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; font-weight: 400; }
 
+/* sticker-style look: bright gradient, thick black outlines, hard shadows */
 .beat-bg {
   --pulse: 0;
   background:
-    radial-gradient(60% 45% at 50% 45%, rgba(34, 211, 238, calc(0.08 + var(--pulse) * 0.16)), transparent 70%),
-    radial-gradient(50% 40% at 80% 90%, rgba(217, 70, 239, calc(0.06 + var(--pulse) * 0.1)), transparent 70%);
-  transform: scale(calc(1 + var(--pulse) * 0.02));
+    radial-gradient(circle at 1px 1px, rgba(255,255,255,0.16) 2px, transparent 0) 0 0 / 26px 26px,
+    radial-gradient(70% 55% at 50% 45%, rgba(253, 224, 71, calc(0.10 + var(--pulse) * 0.28)), transparent 70%),
+    linear-gradient(160deg, #6d28d9 0%, #c026d3 45%, #f43f5e 78%, #fb923c 100%);
+  transform: scale(calc(1.03 + var(--pulse) * 0.015));
 }
-.beat-tick { background: rgba(255,255,255,0.12); transition: background 80ms; }
-.beat-tick.on { background: rgba(255,255,255,0.55); }
+.title { font-weight: 900; color: #fff; text-shadow: 0 4px 0 #000, 3px 0 0 #000, -3px 0 0 #000, 0 -3px 0 #000, 3px 3px 0 #000, -3px 3px 0 #000, 3px -3px 0 #000, -3px -3px 0 #000; letter-spacing: 0.01em; }
 
 @layer components {
-  .btn-primary { @apply rounded-full bg-cyan-400 text-black font-black text-xl px-10 py-4 shadow-[0_0_40px_rgba(34,211,238,0.45)] active:scale-95 transition; }
-  .btn-secondary { @apply rounded-full bg-white/10 hover:bg-white/15 font-bold px-5 py-3 active:scale-95 transition; }
-  .chip { @apply flex items-center justify-center gap-2 rounded-2xl bg-white/5 ring-1 ring-white/10 px-3 py-4 font-bold transition active:scale-95; }
-  .chip-on { @apply bg-cyan-400/15 ring-2 ring-cyan-300 text-cyan-100; }
-  .stat { @apply rounded-2xl bg-white/5 py-4; }
+  .tile { @apply flex flex-col items-center justify-center rounded-2xl sm:rounded-3xl bg-white text-black border-4 border-black shadow-[4px_5px_0_#000] transition-transform duration-100; }
+  .tile-active { @apply bg-yellow-300 scale-110 -rotate-3 shadow-[6px_8px_0_#000] z-10; }
+  .tile-hit { @apply bg-emerald-300; }
+  .tile-miss { @apply bg-rose-300; }
+  .panel { @apply rounded-3xl bg-white text-black border-4 border-black shadow-[5px_6px_0_#000] p-4; }
+  .label { @apply text-sm font-black text-black/70; }
+  .hud { @apply flex items-center gap-1 rounded-2xl bg-white text-black border-4 border-black shadow-[3px_4px_0_#000] px-3 py-2 font-black; }
+  .btn-primary { @apply rounded-full bg-yellow-300 text-black font-black text-2xl px-10 py-4 border-4 border-black shadow-[5px_6px_0_#000] active:translate-x-1 active:translate-y-1 active:shadow-none transition; }
+  .btn-secondary { @apply rounded-full bg-white text-black font-black px-5 py-3 border-4 border-black shadow-[3px_4px_0_#000] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition; }
+  .chip { @apply flex items-center justify-center gap-2 rounded-2xl bg-white text-black border-4 border-black/20 px-3 py-2.5 font-black transition active:scale-95; }
+  .chip-on { @apply bg-yellow-300 border-black shadow-[3px_4px_0_#000]; }
+  .stat { @apply rounded-3xl bg-white text-black border-4 border-black shadow-[4px_5px_0_#000] py-3; }
   .stat-n { @apply text-3xl font-black tabular-nums; }
-  .stat-l { @apply text-xs text-white/50 mt-1; }
+  .stat-l { @apply text-xs font-bold text-black/60 mt-1 px-1; }
 }

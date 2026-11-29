@@ -1,24 +1,32 @@
-# تحدي النطق — Pronunciation Challenge (Web MVP)
+# قلها على الإيقاع — Say It On The Beat (Web)
 
-Next.js 15 (static export) + Tailwind. Speak the word before the beat runs out.
+A browser game in the "say the word on the beat" genre: eight picture tiles made of
+similar-sounding words (cat / hat / bat …), a whistled beat, and a highlight that moves
+one tile per beat. Say every picture in order, in time. Five rounds per level, the tempo
+rises each level, three lives.
 
 ## Run
+
 ```bash
-npm install --ignore-scripts   # skips onnxruntime-node's native download (browser-only app)
-npm run dev                    # http://localhost:3000  (add ?debug=1 to type instead of speaking)
-npm test                       # matcher unit tests
-npm run build                  # static site in ./out — deploy to Vercel / Cloudflare Pages (HTTPS required for the mic)
+npm install --ignore-scripts
+npm run dev        # http://localhost:3000  (add ?debug=1 to type instead of speaking)
+npm test
+npm run build      # static export in ./out
 ```
 
 ## Architecture
+
 | File | Role |
-|---|---|
-| `workers/whisper.worker.js` | Whisper `onnx-community/whisper-base.en` via Transformers.js in a Web Worker. WebGPU (fp16/fp32 encoder + q4 decoder) with WASM fallback; warm-up pass after load. |
-| `lib/whisperListener.ts` | Raw mic PCM via AudioWorklet → 16 kHz → energy VAD → rolling partial transcriptions while speaking, a final pass after 550 ms silence. |
-| `hooks/useWhisperModel.ts` | Loads the model once, reports byte progress for the preloader (cached by the browser afterwards). |
-| `hooks/useSpeechGame.ts` | Web Speech API engine: `continuous` + `interimResults`, auto-restart on `onend` while playing, per-word buffer via `event.resultIndex`. Used for Arabic and as a fallback. |
-| `lib/matcher.mjs` | Normalization (incl. Arabic letter forms) + `phonetic_variants` + Metaphone + Levenshtein ≥ 80% (75% for hard words). |
-| `lib/audio.ts` | Web Audio lo-fi beat generator with live BPM changes + SFX (correct, wrong, timeout, record, countdown). |
-| `lib/game.ts` | Rules: 90 BPM start, +5 BPM per 5 correct, word time = beats × 60/BPM (easy 4, medium 5, hard 6 beats), 3 lives, scoring. |
-| `lib/words.ts` | 95 English + 36 Arabic words by difficulty (spec JSON shape). |
-| `components/Game.tsx` | Screens: preloader, menu, countdown, play (word, beat bar, waveform, live transcript), game over (missed words + TTS, share). |
+| --- | --- |
+| `lib/sets.ts` | Word families (English + Arabic), each card = word, emoji, accepted variants |
+| `lib/game.ts` | Round generation, tempo/level rules, `classify` + `judge` (in-order LCS scoring) |
+| `components/Game.tsx` | Menu, beat-driven round timeline, HUD, game over |
+| `lib/audio.ts` | Web Audio beat engine (drums, whistle lead, per-beat woodblock) and SFX |
+| `hooks/useSpeechGame.ts` | Web Speech recognition (on-device when Chrome supports it) |
+| `lib/whisperListener.ts`, `workers/whisper.worker.js`, `hooks/useWhisperModel.ts` | Whisper via Transformers.js (WebGPU, WASM fallback) |
+| `lib/calibration.ts`, `components/Calibration.tsx` | Microphone calibration |
+| `lib/matcher.mjs` | Text normalisation and similarity helpers |
+
+Judging: recognised tokens are mapped strictly onto the round's own words (so "cat" never
+counts as "hat"), then aligned in order against the eight tiles. A round passes at
+5 / 6 / 8 correct tiles depending on difficulty. Mic energy per beat gives a rhythm bonus.
