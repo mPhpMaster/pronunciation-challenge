@@ -38,7 +38,8 @@ export class WhisperListener {
   level = 0;
   active = false;
 
-  constructor(private ctx: AudioContext, private stream: MediaStream, private worker: Worker, private onTranscript: TranscriptHandler) {
+  constructor(private ctx: AudioContext, private stream: MediaStream, private worker: Worker, private onTranscript: TranscriptHandler,
+    private model: string, private language?: string) {
     this.ratio = ctx.sampleRate / SR;
     this.onMsg = (e) => {
       const d = e.data;
@@ -143,6 +144,6 @@ export class WhisperListener {
     if (this.inflight && !final) return;
     const audio = this.buf.slice(this.speechStart, this.len);
     this.inflight = true;
-    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final }, [audio.buffer]);
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final, model: this.model, language: this.language }, [audio.buffer]);
   }
 }

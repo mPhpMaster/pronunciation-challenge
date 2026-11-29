@@ -7,7 +7,7 @@ import {
   type Mode, type WordEntry,
 } from '../lib/game';
 import { isSpeechSupported, useSpeechGame } from '../hooks/useSpeechGame';
-import { useWhisperModel } from '../hooks/useWhisperModel';
+import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
 import Waveform from './Waveform';
 
@@ -57,10 +57,10 @@ export default function Game() {
 
   const cat = CATEGORIES[catIdx];
   const isEnglish = cat.lang.startsWith('en');
-  // Whisper base.en is English-only; Arabic words use the browser recognizer.
-  const activeEngine: Engine = isEnglish ? engine : 'browser';
-
-  const model = useWhisperModel();
+  // English: whisper-base.en; Arabic: multilingual whisper-base with language='arabic'.
+  const activeEngine: Engine = engine;
+  const whisperCfg = isEnglish ? WHISPER_MODELS.en : WHISPER_MODELS.ar;
+  const model = useWhisperModel(whisperCfg.id);
   const engineRef = useRef<BeatEngine | null>(null);
   const phaseRef = useRef<Phase>('menu');
   const wordRef = useRef<WordEntry | null>(null);
@@ -95,7 +95,7 @@ export default function Game() {
   }, []);
 
   // Preload the model on first visit when Whisper is the chosen engine.
-  useEffect(() => { if (env?.ok && engine === 'whisper' && isEnglish) model.load(); }, [env, engine, isEnglish, model.load]);
+  useEffect(() => { if (env?.ok && engine === 'whisper') model.load(); }, [env, engine, model.load]);
 
   // ---- game flow ----
   const showWord = useCallback(() => {
@@ -225,7 +225,7 @@ export default function Game() {
         const src = eng.ctx.createMediaStreamSource(stream);
         const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an);
         if (activeEngine === 'whisper' && model.worker.current) {
-          const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript);
+          const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
           await l.start(); listenerRef.current = l;
         }
       } catch {
@@ -234,7 +234,7 @@ export default function Game() {
     }
     eng.start(START_BPM);
     phaseRef.current = 'countdown'; setPhase('countdown'); setCount(3);
-  }, [activeEngine, cat, handleTranscript, model.worker, speech]);
+  }, [activeEngine, cat, handleTranscript, model.worker, speech, whisperCfg]);
 
   const quit = () => { endGame(); phaseRef.current = 'menu'; setPhase('menu'); };
 
@@ -322,7 +322,7 @@ export default function Game() {
             <p className="text-white/50 text-sm">الفئة</p>
             <div className="grid grid-cols-2 gap-3">
               {CATEGORIES.map((c, i) => {
-                const disabled = !c.lang.startsWith('en') && !env.webSpeech;
+                const disabled = false;
                 return (
                   <button key={c.category} disabled={disabled} onClick={() => setCatIdx(i)}
                     className={`chip ${i === catIdx ? 'chip-on' : ''} ${disabled ? 'opacity-40' : ''}`}>
@@ -336,7 +336,7 @@ export default function Game() {
             <div className="grid grid-cols-4 gap-2">
               {MODES.map((m) => <button key={m.id} onClick={() => setMode(m.id)} className={`chip py-2 ${m.id === mode ? 'chip-on' : ''}`}>{m.label}</button>)}
             </div>
-            {isEnglish && (
+            {(
               <>
                 <p className="text-white/50 text-sm pt-2">محرك التعرف على الصوت</p>
                 <div className="grid grid-cols-2 gap-2">
