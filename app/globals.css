@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body { background: #07070d; color: #fff; }
+body { font-family: var(--font-cairo), var(--font-inter), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+h2[dir="auto"] { font-family: var(--font-inter), var(--font-cairo), system-ui, sans-serif; }
+
+.beat-bg {
+  --pulse: 0;
+  background:
+    radial-gradient(60% 45% at 50% 45%, rgba(34, 211, 238, calc(0.08 + var(--pulse) * 0.16)), transparent 70%),
+    radial-gradient(50% 40% at 80% 90%, rgba(217, 70, 239, calc(0.06 + var(--pulse) * 0.1)), transparent 70%);
+  transform: scale(calc(1 + var(--pulse) * 0.02));
+}
+.beat-tick { background: rgba(255,255,255,0.12); transition: background 80ms; }
+.beat-tick.on { background: rgba(255,255,255,0.55); }
+
+@layer components {
+  .btn-primary { @apply rounded-full bg-cyan-400 text-black font-black text-xl px-10 py-4 shadow-[0_0_40px_rgba(34,211,238,0.45)] active:scale-95 transition; }
+  .btn-secondary { @apply rounded-full bg-white/10 hover:bg-white/15 font-bold px-5 py-3 active:scale-95 transition; }
+  .chip { @apply flex items-center justify-center gap-2 rounded-2xl bg-white/5 ring-1 ring-white/10 px-3 py-4 font-bold transition active:scale-95; }
+  .chip-on { @apply bg-cyan-400/15 ring-2 ring-cyan-300 text-cyan-100; }
+  .stat { @apply rounded-2xl bg-white/5 py-4; }
+  .stat-n { @apply text-3xl font-black tabular-nums; }
+  .stat-l { @apply text-xs text-white/50 mt-1; }
+}
