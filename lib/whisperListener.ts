@@ -37,6 +37,9 @@ export class WhisperListener {
   private resampleCarry = 0;
   level = 0;
   active = false;
+  /** performance.now() of the last voiced frame or partial result */
+  lastActivity = 0;
+  get busy() { return this.speaking || this.inflight; }
 
   constructor(private ctx: AudioContext, private stream: MediaStream, private worker: Worker, private onTranscript: TranscriptHandler,
     private model: string, private language?: string) {
@@ -47,6 +50,7 @@ export class WhisperListener {
       this.inflight = false;
       const [g] = String(d.id).split(':').map(Number);
       if (g !== this.gen || !this.active || !d.text) return;
+      this.lastActivity = performance.now();
       this.onTranscript(d.text, !!d.final);
     };
     worker.addEventListener('message', this.onMsg);
@@ -116,7 +120,7 @@ export class WhisperListener {
     if (!voiced) this.noise = this.noise * 0.97 + rms * 0.03;
 
     if (voiced) {
-      this.speechMs += 20; this.silenceMs = 0;
+      this.speechMs += 20; this.silenceMs = 0; this.lastActivity = performance.now();
       if (!this.speaking && this.speechMs >= 60) {
         this.speaking = true;
         this.speechStart = Math.max(0, this.len - Math.round(SR * 0.3)); // include onset

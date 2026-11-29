@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BeatEngine } from '../lib/audio';
 import { matchWord, normalize } from '../lib/matcher.mjs';
 import {
-  CATEGORIES, LIVES, START_BPM, THRESHOLD, bpmFor, levelFor, makePicker, pointsFor, tierFor, IN_APP_BROWSER,
+  CATEGORIES, LIVES, LATENCY_GRACE_S, START_BPM, THRESHOLD, bpmFor, levelFor, makePicker, pointsFor, tierFor, IN_APP_BROWSER,
   type Mode, type WordEntry,
 } from '../lib/game';
-import { isSpeechSupported, useSpeechGame } from '../hooks/useSpeechGame';
+import { isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
 import Waveform from './Waveform';
@@ -68,6 +68,7 @@ export default function Game() {
   const wordStartRef = useRef(0);
   const wordDurRef = useRef(1);
   const lockRef = useRef(false);
+  const graceRef = useRef(false);
   const pickerRef = useRef<ReturnType<typeof makePicker> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const listenerRef = useRef<WhisperListener | null>(null);
@@ -75,6 +76,9 @@ export default function Game() {
   const pulseRef = useRef<HTMLDivElement>(null);
   const ticksRef = useRef<HTMLDivElement>(null);
   const missesRef = useRef<Miss[]>([]);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const voiceRef = useRef({ at: 0, noise: 0.01, buf: null as Float32Array | null });
+  const [grace, setGrace] = useState(false);
   const modeRef = useRef(mode); modeRef.current = mode;
   const langRef = useRef(cat.lang); langRef.current = cat.lang;
 
@@ -97,6 +101,15 @@ export default function Game() {
     setBest(Number(localStorage.getItem('pc_best') || 0));
   }, []);
 
+  // Browser engine: download Chrome's on-device speech pack on the first tap (needs user activation),
+  // so recognition runs locally with much lower latency than the cloud service.
+  useEffect(() => {
+    if (!env?.ok || !env.webSpeech) return;
+    const go = () => { void prepareOnDevice(cat.lang); };
+    window.addEventListener('pointerdown', go, { once: true });
+    return () => window.removeEventListener('pointerdown', go);
+  }, [env, cat.lang]);
+
   // Preload the model on first visit when Whisper is the chosen engine.
   useEffect(() => { if (env?.ok && engine === 'whisper') model.load(); }, [env, engine, model.load]);
 
@@ -109,6 +122,7 @@ export default function Game() {
     wordStartRef.current = eng.now;
     wordDurRef.current = (w.beats * 60) / eng.bpm;
     setWord(w); setWordKey((k) => k + 1); setHeardW(''); setLastMatch('');
+    graceRef.current = false; setGrace(false);
     speech.nextWord(); listenerRef.current?.nextWord();
     lockRef.current = false;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,7 +133,7 @@ export default function Game() {
     speech.stop();
     listenerRef.current?.stop(); listenerRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null;
-    setAnalyser(null);
+    setAnalyser(null); analyserRef.current = null;
     const s = statsRef.current;
     const prevBest = Number(localStorage.getItem('pc_best') || 0);
     if (s.score > prevBest) {
@@ -190,6 +204,15 @@ export default function Game() {
           if (n <= 0) { phaseRef.current = 'playing'; setPhase('playing'); eng.sfx('go'); showWord(); }
           else setCount((c) => { if (c !== n) eng.sfx('tick'); return n; });
         } else if (phaseRef.current === 'playing' && wordRef.current) {
+          // mic energy -> last time the player was audibly speaking
+          const an = analyserRef.current, v = voiceRef.current;
+          if (an) {
+            if (!v.buf || v.buf.length !== an.fftSize) v.buf = new Float32Array(an.fftSize);
+            an.getFloatTimeDomainData(v.buf as Float32Array<ArrayBuffer>);
+            let rms = 0; for (let i = 0; i < v.buf.length; i++) rms += v.buf[i] * v.buf[i];
+            rms = Math.sqrt(rms / v.buf.length);
+            if (rms > Math.max(0.015, v.noise * 3)) v.at = performance.now(); else v.noise = v.noise * 0.98 + rms * 0.02;
+          }
           const p = Math.min(1, (eng.now - wordStartRef.current) / wordDurRef.current);
           if (barRef.current) {
             barRef.current.style.transform = `scaleX(${1 - p})`;
@@ -199,7 +222,15 @@ export default function Game() {
             const beatsDone = Math.floor(p * wordRef.current.beats);
             Array.from(ticksRef.current.children).forEach((el, i) => el.classList.toggle('on', i < beatsDone));
           }
-          if (p >= 1 && !lockRef.current) onFail('timeout');
+          if (p >= 1 && !lockRef.current) {
+            // Latency grace: if the player is still talking or results are still arriving,
+            // wait (up to LATENCY_GRACE_S) for the recognizer before calling it a timeout.
+            const lastAct = Math.max(v.at, speech.lastActivityRef.current, listenerRef.current?.lastActivity ?? 0);
+            const over = eng.now - (wordStartRef.current + wordDurRef.current);
+            const talking = performance.now() - lastAct < 700 || !!listenerRef.current?.busy;
+            if (talking && over < LATENCY_GRACE_S) { if (!graceRef.current) { graceRef.current = true; setGrace(true); } }
+            else onFail('timeout');
+          }
         }
       }
       raf = requestAnimationFrame(loop);
@@ -226,7 +257,7 @@ export default function Game() {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
         streamRef.current = stream;
         const src = eng.ctx.createMediaStreamSource(stream);
-        const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an);
+        const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an); analyserRef.current = an;
         if (activeEngine === 'whisper' && model.worker.current) {
           const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
           await l.start(); listenerRef.current = l;
@@ -235,6 +266,7 @@ export default function Game() {
         if (activeEngine === 'whisper') { setMicErr('لم نتمكن من الوصول للميكروفون. اسمح للمتصفح باستخدامه ثم أعد المحاولة.'); return; }
       }
     }
+    eng.setMusicVolume(0.25); // keep the beat under the voice so recognition hears the player
     eng.start(START_BPM);
     phaseRef.current = 'countdown'; setPhase('countdown'); setCount(3);
   }, [activeEngine, cat, handleTranscript, model.worker, speech, whisperCfg]);
@@ -390,7 +422,7 @@ export default function Game() {
                     <div ref={barRef} className="h-full w-full origin-left rounded-full" />
                   </div>
                 </div>
-                <p className="min-h-[1.75rem] text-white/60 text-lg" dir="auto">{heardW ? <>سمعتك تقول: <span className="text-white" dir="auto">{heardW}</span></> : <span className="text-white/30">انطق الكلمة الآن…</span>}</p>
+                <p className="min-h-[1.75rem] text-white/60 text-lg" dir="auto">{grace && !heardW ? <span className="text-amber-300 animate-pulse">لحظة… نتحقق من نطقك</span> : heardW ? <>سمعتك تقول: <span className="text-white" dir="auto">{heardW}</span></> : <span className="text-white/30">انطق الكلمة الآن…</span>}</p>
               </>
             )}
           </div>
@@ -398,7 +430,7 @@ export default function Game() {
           <footer className="space-y-2">
             <Waveform analyser={analyser} level={micLevel} active={listening} />
             <div className="text-center text-xs text-white/40">
-              🎙️ {activeEngine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? 'الميكروفون يستمع' : 'جاري تشغيل الميكروفون…'}
+              🎙️ {activeEngine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? `الميكروفون يستمع${speech.local ? ' · على الجهاز ⚡' : ''}` : 'جاري تشغيل الميكروفون…'}
             </div>
             {env.debug && (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); handleTranscript(debugText, true); setDebugText(''); }}>

@@ -1,6 +1,7 @@
 'use client';
 // Manages the Web Speech API: continuous + interim results, auto-restart on `onend`
 // while the game is PLAYING, and a per-word transcript buffer based on `resultIndex`.
+// Uses Chrome's on-device recognition when the language pack is installed (much lower latency).
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type SpeechStatus = 'idle' | 'listening' | 'restarting' | 'denied' | 'error';
@@ -13,6 +14,24 @@ function getRecognitionCtor(): any {
 
 export function isSpeechSupported() { return !!getRecognitionCtor(); }
 
+/** Chrome on-device recognition API present? (skipped under automation: headless Chrome crashes on it) */
+function hasOnDeviceApi(Ctor: any) { return typeof Ctor?.available === 'function' && !navigator.webdriver; }
+
+/**
+ * Start downloading Chrome's on-device language pack. `install()` needs sticky user activation,
+ * so call this from any tap/click (the menu does it on first pointerdown).
+ */
+export async function prepareOnDevice(lang: string): Promise<string> {
+  const Ctor = getRecognitionCtor();
+  if (!hasOnDeviceApi(Ctor)) return 'unsupported';
+  const opts = { langs: [lang], processLocally: true };
+  try {
+    const st: string = await Ctor.available(opts);
+    if (st === 'downloadable' && typeof Ctor.install === 'function') await Ctor.install(opts);
+    return await Ctor.available(opts);
+  } catch { return 'error'; }
+}
+
 export function useSpeechGame(onTranscript: TranscriptHandler) {
   const recRef = useRef<any>(null);
   const activeRef = useRef(false);          // true while game state is PLAYING
@@ -23,9 +42,12 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
   const prefixRef = useRef<{ index: number; text: string } | null>(null);
   const lastResultsRef = useRef<{ length: number; lastText: string; lastFinal: boolean }>({ length: 0, lastText: '', lastFinal: true });
   const restartsRef = useRef<number[]>([]);
+  /** performance.now() of the last speech activity (sound start / any result) */
+  const lastActivityRef = useRef(0);
   const [status, setStatus] = useState<SpeechStatus>('idle');
   const [heard, setHeard] = useState('');
   const [soundLevel, setSoundLevel] = useState(0); // fallback activity meter (0..1)
+  const [local, setLocal] = useState(false);       // on-device recognition active
 
   handlerRef.current = onTranscript;
 
@@ -33,11 +55,10 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     try { recRef.current?.start(); } catch { /* already started */ }
   }, []);
 
-  const start = useCallback((lang: string) => {
-    const Ctor = getRecognitionCtor();
-    if (!Ctor) { setStatus('error'); return; }
-    recRef.current?.abort?.();
+  const begin = useCallback((Ctor: any, lang: string, onDevice: boolean) => {
     const rec = new Ctor();
+    if (onDevice) { try { rec.processLocally = true; } catch { onDevice = false; } }
+    setLocal(onDevice);
     rec.lang = lang;
     rec.continuous = true;
     rec.interimResults = true;
@@ -47,7 +68,8 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     restartsRef.current = [];
 
     rec.onstart = () => setStatus('listening');
-    rec.onsoundstart = () => setSoundLevel(0.6);
+    rec.onsoundstart = () => { lastActivityRef.current = performance.now(); setSoundLevel(0.6); };
+    rec.onspeechstart = () => { lastActivityRef.current = performance.now(); };
     rec.onsoundend = () => setSoundLevel(0);
     rec.onresult = (e: any) => {
       const results = e.results;
@@ -60,7 +82,6 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
       const from = Math.max(e.resultIndex, boundaryRef.current);
       for (let i = from; i < results.length; i++) {
         const r = results[i];
-        // collect all alternatives so the matcher gets more chances
         const alts: string[] = [];
         for (let a = 0; a < r.length; a++) {
           let t: string = r[a].transcript || '';
@@ -69,6 +90,7 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
           if (t.trim()) alts.push(t.trim());
         }
         if (!alts.length) continue;
+        lastActivityRef.current = performance.now();
         setHeard(alts[0]);
         setSoundLevel(1);
         handlerRef.current(alts.join(' | '), !!r.isFinal);
@@ -77,6 +99,10 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     rec.onerror = (e: any) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         activeRef.current = false; setStatus('denied');
+      } else if (e.error === 'language-not-supported' && onDevice) {
+        // on-device pack missing after all: fall back to the cloud service
+        onDevice = false; setLocal(false);
+        try { rec.processLocally = false; } catch { /* noop */ }
       } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
         setStatus('error');
       }
@@ -92,9 +118,28 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
       startEngine();
     };
     recRef.current = rec;
-    activeRef.current = true;
     startEngine();
   }, [startEngine]);
+
+  const start = useCallback((lang: string) => {
+    const Ctor = getRecognitionCtor();
+    if (!Ctor) { setStatus('error'); return; }
+    recRef.current?.abort?.();
+    activeRef.current = true;
+    // Chrome: if the on-device pack is installed use it; if it can be downloaded, start the
+    // download (for next round) and use the cloud service meanwhile.
+    if (hasOnDeviceApi(Ctor)) {
+      const opts = { langs: [lang], processLocally: true };
+      Promise.resolve(Ctor.available(opts))
+        .then((st: string) => {
+          if (st === 'downloadable') Promise.resolve(Ctor.install?.(opts)).catch(() => {});
+          if (activeRef.current) begin(Ctor, lang, st === 'available');
+        })
+        .catch(() => { if (activeRef.current) begin(Ctor, lang, false); });
+    } else {
+      begin(Ctor, lang, false); // synchronous: Safari needs start() inside the tap
+    }
+  }, [begin]);
 
   const stop = useCallback(() => {
     activeRef.current = false;
@@ -117,5 +162,5 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     return () => clearTimeout(id);
   }, [soundLevel]);
 
-  return { start, stop, nextWord, status, heard, soundLevel };
+  return { start, stop, nextWord, status, heard, soundLevel, local, lastActivityRef };
 }

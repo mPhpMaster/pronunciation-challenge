@@ -1,7 +1,8 @@
 // Word database (generated into the JSON shape from the spec: category → levels[]).
 import type { Category, Difficulty, WordEntry } from './game';
 
-const BEATS: Record<Difficulty, number> = { easy: 4, medium: 5, hard: 6 };
+// Beats per word (time shrinks as BPM rises): at 90 BPM easy=4.0s, medium=4.7s, hard=5.3s.
+const BEATS: Record<Difficulty, number> = { easy: 6, medium: 7, hard: 8 };
 
 const EN: Record<Difficulty, string> = {
   easy: 'apple banana chocolate elephant guitar pizza window yellow summer rabbit purple garden tomato camera butterfly pencil mountain doctor orange jacket monkey rocket coffee sandwich ocean dragon planet kitchen puzzle lemon',

@@ -12,6 +12,8 @@ export const BPM_STEP = 5;          // +5 BPM ...
 export const CORRECT_PER_STEP = 5;  // ... every 5 correct answers
 export const MAX_BPM = 170;
 export const LIVES = 3;
+/** Extra time allowed after the bar runs out while the player is still talking / the recognizer is still sending results (covers recognition latency). */
+export const LATENCY_GRACE_S = 1.6;
 export const THRESHOLD: Record<Difficulty, number> = { easy: 0.8, medium: 0.8, hard: 0.75 };
 export const BASE_POINTS: Record<Difficulty, number> = { easy: 100, medium: 200, hard: 300 };
 
