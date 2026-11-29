@@ -4,6 +4,9 @@ import { pipeline, env } from '@huggingface/transformers';
 
 env.allowLocalModels = false;
 env.backends.onnx.wasm.wasmPaths = self.location.origin + '/ort/';
+// With COOP/COEP the page is cross-origin isolated, and onnxruntime would spawn WASM threads from
+// inside this worker; that hung at session creation in Chrome. Single-threaded WASM is reliable.
+env.backends.onnx.wasm.numThreads = 1;
 
 const pipes = new Map(); // model -> { asr, device }
 const loading = new Map(); // model -> Promise
