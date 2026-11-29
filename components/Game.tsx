@@ -110,8 +110,18 @@ export default function Game() {
     return () => window.removeEventListener('pointerdown', go);
   }, [env, cat.lang]);
 
+  const slowSkipRef = useRef(false);
   // Preload the model on first visit when Whisper is the chosen engine.
-  useEffect(() => { if (env?.ok && engine === 'whisper') model.load(); }, [env, engine, model.load]);
+  // Skip the automatic 150 MB+ download on data-saver / slow connections; the player can still opt in.
+  useEffect(() => {
+    if (!env?.ok || engine !== 'whisper') return;
+    const c = (navigator as any).connection;
+    const slow = c && (c.saveData || /(^|-)(2g|3g)$/.test(String(c.effectiveType || '')));
+    // only once, so tapping "Whisper AI" afterwards still opts in
+    if (slow && env.webSpeech && !slowSkipRef.current) { slowSkipRef.current = true; setSkipPreload(true); setEngine('browser'); return; }
+    slowSkipRef.current = true;
+    model.load();
+  }, [env, engine, model.load]);
 
   // ---- game flow ----
   const showWord = useCallback(() => {

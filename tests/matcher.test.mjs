@@ -27,3 +27,7 @@ test('arabic', () => {
   assert.ok(matchWord('استراتيجيه', 'استراتيجية', { lang: 'ar-SA' }).ok);
   assert.ok(!matchWord('سيارة', 'مستشفيات', { lang: 'ar-SA' }).ok);
 });
+test('anti-spam: too many words rejected', () => {
+  assert.ok(!matchWord('apple banana cherry grape lemon chocolate pizza', 'chocolate').ok);
+  assert.ok(matchWord('um chocolate', 'chocolate').ok);
+});

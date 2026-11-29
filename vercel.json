@@ -1,1 +1,9 @@
-{"installCommand":"npm install --ignore-scripts"}
+{
+  "installCommand": "npm install --ignore-scripts",
+  "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+      { "key": "Cross-Origin-Embedder-Policy", "value": "credentialless" }
+    ] }
+  ]
+}

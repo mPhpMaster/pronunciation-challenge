@@ -26,7 +26,7 @@ async function load(model) {
     const attempts = caps.device === 'webgpu'
       ? [
           { device: 'webgpu', dtype: { encoder_model: caps.f16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' } },
-          { device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'fp32' } },
+          // (no fp32/fp32 retry: it is a ~280 MB extra download on top of the failed one)
           { device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' } },
         ]
       : [{ device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' } }];
@@ -47,11 +47,17 @@ async function load(model) {
 }
 
 let busy = false;
+let queuedFinal = null; // a final pass that arrived while a partial was running
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') return load(data.model);
   if (data.type === 'transcribe') {
     const p = pipes.get(data.model);
-    if (!p || busy) return self.postMessage({ type: 'result', id: data.id, text: '', skipped: true });
+    if (!p) return self.postMessage({ type: 'result', id: data.id, text: '', skipped: true });
+    if (busy) {
+      // never drop the final pass: it is the one that decides right/wrong
+      if (data.final) { queuedFinal = data; return; }
+      return self.postMessage({ type: 'result', id: data.id, text: '', skipped: true });
+    }
     busy = true;
     const t0 = performance.now();
     try {
@@ -62,6 +68,9 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ type: 'result', id: data.id, text, ms: Math.round(performance.now() - t0), final: data.final });
     } catch (e) {
       self.postMessage({ type: 'result', id: data.id, text: '', error: String(e?.message || e) });
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+      if (queuedFinal) { const q = queuedFinal; queuedFinal = null; self.onmessage({ data: q }); }
+    }
   }
 };
