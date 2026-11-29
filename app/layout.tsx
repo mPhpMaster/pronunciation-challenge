@@ -1,10 +1,9 @@
 import type { Metadata, Viewport } from 'next';
-import { Baloo_Bhaijaan_2, Cairo, Noto_Color_Emoji } from 'next/font/google';
+import { Baloo_Bhaijaan_2, Cairo } from 'next/font/google';
 import './globals.css';
 
 const cairo = Cairo({ subsets: ['arabic', 'latin'], weight: ['400', '700', '900'], variable: '--font-cairo' });
 const baloo = Baloo_Bhaijaan_2({ subsets: ['arabic', 'latin'], weight: ['500', '700', '800'], variable: '--font-baloo' });
-const emoji = Noto_Color_Emoji({ subsets: ['emoji'], weight: '400', variable: '--font-emoji', preload: false });
 
 export const metadata: Metadata = {
   title: 'قلها على الإيقاع | تحدي النطق',
@@ -15,7 +14,12 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, them
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ar" dir="rtl" className={`${cairo.variable} ${baloo.variable} ${emoji.variable}`}>
+    <html lang="ar" dir="rtl" className={`${cairo.variable} ${baloo.variable}`}>
+      <head>
+        {/* next/font cannot load this family, so it comes straight from Google Fonts */}
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap" crossOrigin="anonymous" />
+      </head>
       <body>{children}</body>
     </html>
   );
