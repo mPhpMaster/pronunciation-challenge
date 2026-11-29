@@ -90,7 +90,10 @@ export default function Game() {
     else if (!navigator.mediaDevices?.getUserMedia && !webSpeech) reason = 'nospeech';
     setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
     // Whisper on WebGPU is the most accurate; without WebGPU prefer the faster browser engine.
-    setEngine(webgpu || !webSpeech ? 'whisper' : 'browser');
+    // Whisper is the default when a real WebGPU adapter exists (fast). Without one it runs on
+    // WASM (slower), so prefer the browser recognizer when available; the player can still switch.
+    setEngine(webSpeech ? 'browser' : 'whisper');
+    (navigator as any).gpu?.requestAdapter?.().then((a: unknown) => { if (a) setEngine('whisper'); }).catch(() => {});
     setBest(Number(localStorage.getItem('pc_best') || 0));
   }, []);
 
@@ -326,7 +329,7 @@ export default function Game() {
                 return (
                   <button key={c.category} disabled={disabled} onClick={() => setCatIdx(i)}
                     className={`chip ${i === catIdx ? 'chip-on' : ''} ${disabled ? 'opacity-40' : ''}`}>
-                    <span className="text-2xl">{c.lang.startsWith('en') ? '🇬🇧' : '🇸🇦'}</span>
+                    <span className="rounded-lg bg-white/10 px-2 py-0.5 text-sm font-black">{c.lang.startsWith('en') ? 'EN' : 'ع'}</span>
                     <span>{c.label}</span>
                   </button>
                 );
