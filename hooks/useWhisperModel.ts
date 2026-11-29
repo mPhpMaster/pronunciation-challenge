@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const WHISPER_MODELS = {
   en: { id: 'onnx-community/whisper-base.en', language: undefined as string | undefined },
+  /** ~40 MB and several times faster: used for English when there is no WebGPU adapter */
+  enLite: { id: 'onnx-community/whisper-tiny.en', language: undefined as string | undefined },
   ar: { id: 'onnx-community/whisper-base', language: 'arabic' as string | undefined },
 };
 export type ModelState = 'idle' | 'loading' | 'ready' | 'error';

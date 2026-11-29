@@ -1,0 +1,115 @@
+'use client';
+// Mic calibration: measure room noise, then the player's voice, and set the speech threshold.
+// Also lets the player pick the input device and confirms the recognizer actually hears them.
+import { useEffect, useRef, useState } from 'react';
+import { clampThreshold, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
+
+type Step = 'silence' | 'speak' | 'done';
+
+export default function Calibration(props: {
+  analyser: AnalyserNode | null;
+  threshold: number;
+  onThreshold: (t: number) => void;
+  heard: string;
+  sayWord: string;
+  engineLabel: string;
+  devices: MediaDeviceInfo[];
+  deviceId: string;
+  onDevice: (id: string) => void;
+  showCloudToggle: boolean;
+  cloud: boolean;
+  onCloud: (v: boolean) => void;
+  onStart: () => void;
+  onBack: () => void;
+}) {
+  const { analyser, threshold, onThreshold } = props;
+  const [step, setStep] = useState<Step>('silence');
+  const [secs, setSecs] = useState(2);
+  const meterRef = useRef<HTMLDivElement>(null);
+  const peakSeen = useRef(0);
+  const [voiceOk, setVoiceOk] = useState(false);
+  const thrRef = useRef(threshold); thrRef.current = threshold;
+
+  // live meter + auto calibration sequence
+  useEffect(() => {
+    if (!analyser) return;
+    const buf = new Float32Array(analyser.fftSize);
+    let raf = 0;
+    let phase: Step = 'silence';
+    const t0 = performance.now();
+    let noiseSum = 0, noiseN = 0, peak = 0, speakStart = 0;
+    setStep('silence'); setVoiceOk(false); peakSeen.current = 0;
+    const loop = () => {
+      const rms = rmsOf(analyser, buf);
+      const now = performance.now();
+      if (meterRef.current) {
+        meterRef.current.style.width = `${meterPos(rms) * 100}%`;
+        meterRef.current.style.backgroundColor = rms > thrRef.current ? '#34d399' : '#64748b';
+      }
+      if (rms > thrRef.current) { peakSeen.current = Math.max(peakSeen.current, rms); setVoiceOk(true); }
+      if (phase === 'silence') {
+        if (now - t0 > 300) { noiseSum += rms; noiseN++; }
+        setSecs(Math.max(0, Math.ceil((2000 - (now - t0)) / 1000)));
+        if (now - t0 > 2000) { phase = 'speak'; speakStart = now; setStep('speak'); }
+      } else if (phase === 'speak') {
+        peak = Math.max(peak, rms);
+        setSecs(Math.max(0, Math.ceil((4000 - (now - speakStart)) / 1000)));
+        if (now - speakStart > 4000) {
+          const noise = noiseN ? noiseSum / noiseN : 0.005;
+          onThreshold(thresholdFrom(noise, peak));
+          phase = 'done'; setStep('done');
+        }
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [analyser]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const heardOk = props.heard.trim().length > 0;
+  return (
+    <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
+      <h2 className="text-3xl font-black">معايرة الميكروفون 🎚️</h2>
+      <p className="text-white/60 max-w-sm min-h-[3rem]">
+        {step === 'silence' && <>اسكت لحظة… نقيس ضجيج الغرفة ({secs})</>}
+        {step === 'speak' && <>الآن قل بصوتك الطبيعي: <b className="text-white text-xl" dir="auto">{props.sayWord}</b> ({secs})</>}
+        {step === 'done' && <>تم ✓ جرّب تقول أي كلمة وتأكد أن الشريط يصير أخضر وأن اللعبة تكتب ما قلته.</>}
+      </p>
+
+      <div className="w-full max-w-sm">
+        <div className="relative h-5 rounded-full bg-white/10 overflow-hidden" dir="ltr">
+          <div ref={meterRef} className="h-full rounded-full transition-[width] duration-75" style={{ width: 0 }} />
+          <div className="absolute top-0 bottom-0 w-0.5 bg-amber-300" style={{ left: `${meterPos(threshold) * 100}%` }} title="حد الالتقاط" />
+        </div>
+        <label className="mt-4 block text-sm text-white/60">الحساسية</label>
+        <input type="range" min={0} max={100} dir="ltr" className="w-full accent-cyan-400"
+          value={Math.round((1 - meterPos(threshold)) * 100)}
+          onChange={(e) => onThreshold(clampThreshold(Math.pow(10, ((1 - Number(e.target.value) / 100) * 60 - 60) / 20)))} />
+        <div className="flex justify-between text-xs text-white/40" dir="ltr"><span>أقل</span><span>أعلى</span></div>
+      </div>
+
+      <div className="w-full max-w-sm grid grid-cols-2 gap-2 text-sm">
+        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/50'}`}>{voiceOk ? '✓ المايك يلتقط صوتك' : '… بانتظار صوتك'}</div>
+        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/50'}`} dir="auto">{heardOk ? <>✓ سمعنا: {props.heard}</> : '… لم يُكتب شيء بعد'}</div>
+      </div>
+      <p className="text-xs text-white/40">{props.engineLabel}</p>
+
+      {props.devices.length > 1 && (
+        <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl bg-white/10 px-3 py-2 text-sm">
+          {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-slate-900">{d.label || `ميكروفون ${i + 1}`}</option>)}
+        </select>
+      )}
+      {props.showCloudToggle && (
+        <label className="flex items-center gap-2 text-sm text-white/60">
+          <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-cyan-400" />
+          إذا لم يُكتب كلامك: جرّب التعرف السحابي بدل التعرف على الجهاز
+        </label>
+      )}
+
+      <div className="flex gap-3">
+        <button onClick={props.onStart} className="btn-primary">ابدأ الجولة ▶</button>
+        <button onClick={props.onBack} className="btn-secondary">رجوع</button>
+      </div>
+    </section>
+  );
+}

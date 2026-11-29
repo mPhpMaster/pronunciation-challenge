@@ -121,14 +121,14 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     startEngine();
   }, [startEngine]);
 
-  const start = useCallback((lang: string) => {
+  const start = useCallback((lang: string, forceCloud = false) => {
     const Ctor = getRecognitionCtor();
     if (!Ctor) { setStatus('error'); return; }
     recRef.current?.abort?.();
     activeRef.current = true;
     // Chrome: if the on-device pack is installed use it; if it can be downloaded, start the
     // download (for next round) and use the cloud service meanwhile.
-    if (hasOnDeviceApi(Ctor)) {
+    if (hasOnDeviceApi(Ctor) && !forceCloud) {
       const opts = { langs: [lang], processLocally: true };
       Promise.resolve(Ctor.available(opts))
         .then((st: string) => {

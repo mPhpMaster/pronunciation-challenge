@@ -7,7 +7,7 @@ export type TranscriptHandler = (text: string, isFinal: boolean) => void;
 const SR = 16000;
 const MAX_SEC = 4;
 const FRAME = 320; // 20 ms @16k
-const SILENCE_MS = 550;
+const SILENCE_MS = 450;
 const MIN_SPEECH_MS = 200;
 const PARTIAL_EVERY_MS = 300;
 
@@ -37,6 +37,10 @@ export class WhisperListener {
   private resampleCarry = 0;
   level = 0;
   active = false;
+  /** Calibrated speech threshold (RMS). null = adaptive noise floor. */
+  threshold: number | null = null;
+  /** Send rolling partial passes while speaking. Off on WASM: each pass is slow and starves the final one. */
+  partials = true;
   /** performance.now() of the last voiced frame or partial result */
   lastActivity = 0;
   get busy() { return this.speaking || this.inflight; }
@@ -115,7 +119,7 @@ export class WhisperListener {
     let rms = 0; for (let i = 0; i < f.length; i++) rms += f[i] * f[i];
     rms = Math.sqrt(rms / f.length);
     this.level = Math.min(1, rms * 8);
-    const thr = Math.max(0.012, this.noise * 2.8);
+    const thr = this.threshold ?? Math.max(0.012, this.noise * 2.8);
     const voiced = rms > thr;
     if (!voiced) this.noise = this.noise * 0.97 + rms * 0.03;
 
@@ -136,7 +140,7 @@ export class WhisperListener {
       if (this.silenceMs >= SILENCE_MS) {
         if (this.speechMs >= MIN_SPEECH_MS) this.send(true);
         this.speaking = false; this.speechMs = 0; this.speechStart = -1;
-      } else if (utterMs > 250 && now - this.lastPartialAt > PARTIAL_EVERY_MS && !this.inflight) {
+      } else if (this.partials && utterMs > 250 && now - this.lastPartialAt > PARTIAL_EVERY_MS && !this.inflight) {
         this.lastPartialAt = now;
         this.send(false);
       }

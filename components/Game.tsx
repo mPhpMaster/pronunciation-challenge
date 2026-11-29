@@ -10,8 +10,10 @@ import { isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useS
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
 import Waveform from './Waveform';
+import Calibration from './Calibration';
+import { loadCalib, saveCalib } from '../lib/calibration';
 
-type Phase = 'menu' | 'countdown' | 'playing' | 'over';
+type Phase = 'menu' | 'calibrate' | 'countdown' | 'playing' | 'over';
 type Engine = 'whisper' | 'browser';
 interface Miss { word: WordEntry; heard: string; reason: 'wrong' | 'timeout' }
 interface Stats { score: number; streak: number; bestStreak: number; correct: number; lives: number }
@@ -34,6 +36,11 @@ function speak(text: string, lang: string) {
 
 export default function Game() {
   const [env, setEnv] = useState<{ ok: boolean; reason?: 'inapp' | 'insecure' | 'nospeech'; webSpeech: boolean; webgpu: boolean; debug: boolean } | null>(null);
+  const [calibThr, setCalibThr] = useState(0.01);
+  const [deviceId, setDeviceId] = useState('');
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [cloud, setCloud] = useState(false);
+  const [calibHeard, setCalibHeard] = useState('');
   const [phase, setPhase] = useState<Phase>('menu');
   const [catIdx, setCatIdx] = useState(0);
   const [mode, setMode] = useState<Mode>('progressive');
@@ -59,7 +66,8 @@ export default function Game() {
   const isEnglish = cat.lang.startsWith('en');
   // English: whisper-base.en; Arabic: multilingual whisper-base with language='arabic'.
   const activeEngine: Engine = engine;
-  const whisperCfg = isEnglish ? WHISPER_MODELS.en : WHISPER_MODELS.ar;
+  // English on WASM (no WebGPU): whisper-tiny.en — a fraction of the size and much faster.
+  const whisperCfg = isEnglish ? (env?.webgpu ? WHISPER_MODELS.en : WHISPER_MODELS.enLite) : WHISPER_MODELS.ar;
   const model = useWhisperModel(whisperCfg.id);
   const engineRef = useRef<BeatEngine | null>(null);
   const phaseRef = useRef<Phase>('menu');
@@ -69,6 +77,7 @@ export default function Game() {
   const wordDurRef = useRef(1);
   const lockRef = useRef(false);
   const graceRef = useRef(false);
+  const calibRef = useRef(0.01);
   const pickerRef = useRef<ReturnType<typeof makePicker> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const listenerRef = useRef<WhisperListener | null>(null);
@@ -86,18 +95,22 @@ export default function Game() {
   useEffect(() => {
     const ua = navigator.userAgent;
     const webSpeech = isSpeechSupported();
-    const webgpu = 'gpu' in navigator;
     const debug = new URLSearchParams(location.search).has('debug');
     let reason: 'inapp' | 'insecure' | 'nospeech' | undefined;
     if (!window.isSecureContext) reason = 'insecure';
     else if (IN_APP_BROWSER.test(ua)) reason = 'inapp';
     else if (!navigator.mediaDevices?.getUserMedia && !webSpeech) reason = 'nospeech';
-    setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
+    const finish = (webgpu: boolean) => {
+      setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
+      // Whisper by default only with a real WebGPU adapter; without one the browser engine is lighter.
+      setEngine(webgpu || !webSpeech ? 'whisper' : 'browser');
+    };
+    const gpu = (navigator as any).gpu;
+    if (gpu?.requestAdapter) Promise.race([gpu.requestAdapter(), new Promise((r) => setTimeout(() => r(null), 1500))]).then((a) => finish(!!a), () => finish(false));
+    else finish(false);
+    const c = loadCalib();
+    if (c) { setCalibThr(c.threshold); setDeviceId(c.deviceId || ''); setCloud(!!c.cloud); }
     // Whisper on WebGPU is the most accurate; without WebGPU prefer the faster browser engine.
-    // Whisper is the default when a real WebGPU adapter exists (fast). Without one it runs on
-    // WASM (slower), so prefer the browser recognizer when available; the player can still switch.
-    setEngine(webSpeech ? 'browser' : 'whisper');
-    (navigator as any).gpu?.requestAdapter?.().then((a: unknown) => { if (a) setEngine('whisper'); }).catch(() => {});
     setBest(Number(localStorage.getItem('pc_best') || 0));
   }, []);
 
@@ -185,6 +198,7 @@ export default function Game() {
   }, [showWord]);
 
   const handleTranscript = useCallback((text: string, isFinal: boolean) => {
+    if (phaseRef.current === 'calibrate') { setCalibHeard(text.split(' | ')[0]); return; }
     if (phaseRef.current !== 'playing' || lockRef.current || !wordRef.current) return;
     const w = wordRef.current;
     const alts = text.split(' | ');
@@ -221,7 +235,7 @@ export default function Game() {
             an.getFloatTimeDomainData(v.buf as Float32Array<ArrayBuffer>);
             let rms = 0; for (let i = 0; i < v.buf.length; i++) rms += v.buf[i] * v.buf[i];
             rms = Math.sqrt(rms / v.buf.length);
-            if (rms > Math.max(0.015, v.noise * 3)) v.at = performance.now(); else v.noise = v.noise * 0.98 + rms * 0.02;
+            if (rms > calibRef.current) v.at = performance.now();
           }
           const p = Math.min(1, (eng.now - wordStartRef.current) / wordDurRef.current);
           if (barRef.current) {
@@ -249,37 +263,80 @@ export default function Game() {
     return () => cancelAnimationFrame(raf);
   }, [onFail, showWord]);
 
-  const startGame = useCallback(async () => {
-    setMicErr(''); setNewRecord(false);
+  /** Mic + recognizer setup (shared by calibration and the round). Returns false on failure. */
+  const setupMic = useCallback(async (devId: string, useCloud: boolean) => {
     if (!engineRef.current) engineRef.current = new BeatEngine();
     const eng = engineRef.current;
     void eng.resume();
-    if (activeEngine === 'browser') speech.start(cat.lang); // must start inside the tap (iOS)
+    if (activeEngine === 'browser') speech.start(cat.lang, useCloud); // must start inside the tap (iOS)
+    // Mic stream: needed for Whisper (raw PCM), the level meter and calibration. On Android, a second
+    // capture conflicts with the browser recognizer, so the waveform falls back to activity there.
+    const android = /Android/i.test(navigator.userAgent);
+    if (activeEngine === 'whisper' || !android) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+          ...(devId ? { deviceId: { exact: devId } } : {}),
+          echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1,
+        } });
+        streamRef.current = stream;
+        const src = eng.ctx.createMediaStreamSource(stream);
+        const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an); analyserRef.current = an;
+        navigator.mediaDevices.enumerateDevices().then((ds) => setDevices(ds.filter((d) => d.kind === 'audioinput' && d.deviceId))).catch(() => {});
+        if (activeEngine === 'whisper' && model.worker.current) {
+          const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
+          l.threshold = calibRef.current;
+          l.partials = model.device === 'webgpu';
+          await l.start(); listenerRef.current = l;
+        }
+      } catch {
+        if (activeEngine === 'whisper') { setMicErr('لم نتمكن من الوصول للميكروفون. اسمح للمتصفح باستخدامه ثم أعد المحاولة.'); return false; }
+      }
+    }
+    return true;
+  }, [activeEngine, cat, handleTranscript, model.worker, model.device, speech, whisperCfg]);
+
+  const teardownMic = useCallback(() => {
+    speech.stop();
+    listenerRef.current?.stop(); listenerRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+    setAnalyser(null); analyserRef.current = null;
+  }, [speech]);
+
+  const beginRound = useCallback(() => {
+    const eng = engineRef.current!;
     statsRef.current = fresh(); setStats(fresh());
     missesRef.current = []; setMisses([]);
     pickerRef.current = makePicker(cat);
     wordRef.current = null; setWord(null);
-    // Mic stream: needed for Whisper (raw PCM) and for the waveform. On Android, a second
-    // capture conflicts with the browser recognizer, so the waveform falls back to activity.
-    const android = /Android/i.test(navigator.userAgent);
-    if (activeEngine === 'whisper' || !android) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-        streamRef.current = stream;
-        const src = eng.ctx.createMediaStreamSource(stream);
-        const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an); analyserRef.current = an;
-        if (activeEngine === 'whisper' && model.worker.current) {
-          const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
-          await l.start(); listenerRef.current = l;
-        }
-      } catch {
-        if (activeEngine === 'whisper') { setMicErr('لم نتمكن من الوصول للميكروفون. اسمح للمتصفح باستخدامه ثم أعد المحاولة.'); return; }
-      }
-    }
     eng.setMusicVolume(0.25); // keep the beat under the voice so recognition hears the player
     eng.start(START_BPM);
     phaseRef.current = 'countdown'; setPhase('countdown'); setCount(3);
-  }, [activeEngine, cat, handleTranscript, model.worker, speech, whisperCfg]);
+  }, [cat]);
+
+  /** Open the calibration screen (mic live, no beat). */
+  const openCalibration = useCallback(async () => {
+    setMicErr(''); setNewRecord(false); setCalibHeard('');
+    teardownMic();
+    if (!(await setupMic(deviceId, cloud))) return;
+    phaseRef.current = 'calibrate'; setPhase('calibrate');
+  }, [teardownMic, setupMic, deviceId, cloud]);
+
+  const startGame = useCallback(async () => {
+    setMicErr(''); setNewRecord(false);
+    if (!loadCalib()) return openCalibration(); // first time: calibrate the mic
+    teardownMic();
+    if (!(await setupMic(deviceId, cloud))) return;
+    beginRound();
+  }, [openCalibration, teardownMic, setupMic, beginRound, deviceId, cloud]);
+
+  const finishCalibration = useCallback(() => {
+    saveCalib({ threshold: calibRef.current, deviceId, cloud });
+    setCalibHeard('');
+    beginRound(); // mic and recognizer are already running
+  }, [beginRound, deviceId, cloud]);
+
+  // keep the calibrated threshold in sync everywhere
+  useEffect(() => { calibRef.current = calibThr; if (listenerRef.current) listenerRef.current.threshold = calibThr; }, [calibThr]);
 
   const quit = () => { endGame(); phaseRef.current = 'menu'; setPhase('menu'); };
 
@@ -397,9 +454,32 @@ export default function Game() {
           </div>
 
           <button onClick={startGame} className="btn-primary">العب الآن ▶</button>
+          <button onClick={openCalibration} className="text-sm text-white/50 hover:text-white underline">🎚️ معايرة الميكروفون</button>
           {micErr && <p className="text-rose-300 text-sm text-center max-w-sm">{micErr}</p>}
           {best > 0 && <p className="text-white/50 text-sm">🏆 أفضل نتيجة: <b className="text-white tabular-nums">{best}</b></p>}
         </section>
+      )}
+
+      {/* ---------- MIC CALIBRATION ---------- */}
+      {phase === 'calibrate' && (
+        <Calibration
+          analyser={analyser}
+          threshold={calibThr}
+          onThreshold={setCalibThr}
+          heard={calibHeard}
+          sayWord={isEnglish ? 'Hello, testing' : 'مرحبا، تجربة'}
+          engineLabel={activeEngine === 'whisper'
+            ? `المحرك: Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}`
+            : `المحرك: محرك المتصفح${speech.local ? ' · على الجهاز ⚡' : ' · سحابي'} (يستخدم الميكروفون الافتراضي في النظام)`}
+          devices={devices}
+          deviceId={deviceId}
+          onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud); }}
+          showCloudToggle={activeEngine === 'browser'}
+          cloud={cloud}
+          onCloud={(v) => { setCloud(v); teardownMic(); void setupMic(deviceId, v); }}
+          onStart={finishCalibration}
+          onBack={() => { teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }}
+        />
       )}
 
       {/* ---------- COUNTDOWN / PLAYING ---------- */}
@@ -480,6 +560,7 @@ export default function Game() {
             <button onClick={startGame} className="btn-primary">العب مرة أخرى ↻</button>
             <button onClick={share} className="btn-secondary">تحدّ صديقك 📣</button>
             <button onClick={() => { phaseRef.current = 'menu'; setPhase('menu'); }} className="btn-secondary">القائمة</button>
+            <button onClick={openCalibration} className="btn-secondary">🎚️ معايرة المايك</button>
           </div>
           {toast && <p className="text-emerald-300">{toast}</p>}
         </section>
