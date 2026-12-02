@@ -43,12 +43,31 @@ const AR: Card[][] = [
   [c('فيل', '🐘'), c('نخيل', '🌴'), c('منديل', '🧻')],
 ];
 
+// Korean: one-syllable families that differ by a single sound (곰/공/콩), plus two-syllable rhymes.
+// No homophones in a family: 개/게 and 배(pear)/배(boat) sound the same, so they are never together.
+const KO: Card[][] = [
+  [c('곰', '🐻'), c('공', '⚽'), c('콩', '🫘')],
+  [c('말', '🐴'), c('발', '🦶'), c('알', '🥚'), c('쌀', '🍚')],
+  [c('물', '💧'), c('불', '🔥'), c('풀', '🌿'), c('굴', '🦪')],
+  [c('달', '🌙'), c('닭', '🐔', '닥'), c('탈', '🎭')],
+  [c('배', '🍐'), c('개', '🐶'), c('새', '🐦'), c('해', '☀️')],
+  [c('별', '⭐'), c('벌', '🐝'), c('뱀', '🐍')],
+  [c('고래', '🐳'), c('노래', '🎵'), c('모래', '🏖️')],
+  [c('사자', '🦁'), c('상자', '📦'), c('모자', '🧢')],
+  [c('오이', '🥒'), c('오리', '🦆'), c('우유', '🥛')],
+  [c('바다', '🌊'), c('바지', '👖'), c('나비', '🦋')],
+  [c('가방', '🎒'), c('가위', '✂️'), c('가지', '🍆')],
+  [c('꽃', '🌸', '꼿'), c('꿀', '🍯'), c('꿈', '💭')],
+];
 export const FAMILIES: Family[] = [
   ...EN.map((cards, i) => ({ id: `en-${i}`, lang: 'en-US', cards })),
   ...AR.map((cards, i) => ({ id: `ar-${i}`, lang: 'ar-SA', cards })),
+  ...KO.map((cards, i) => ({ id: `ko-${i}`, lang: 'ko-KR', cards })),
 ];
 
+/** `ui` = interface language, `whisper` = whisper.cpp language code */
 export const LANGS = [
-  { lang: 'en-US', label: 'إنجليزي', badge: 'EN' },
-  { lang: 'ar-SA', label: 'عربي', badge: 'ع' },
-];
+  { lang: 'en-US', label: 'English', badge: 'EN', ui: 'en', whisper: 'en' },
+  { lang: 'ar-SA', label: 'العربية', badge: 'ع', ui: 'ar', whisper: 'ar' },
+  { lang: 'ko-KR', label: '한국어', badge: '한', ui: 'ko', whisper: 'ko' },
+] as const;

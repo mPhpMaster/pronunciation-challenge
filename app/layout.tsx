@@ -14,7 +14,7 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1, them
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ar" dir="rtl" className={`${cairo.variable} ${baloo.variable}`}>
+    <html lang="en" dir="ltr" className={`${cairo.variable} ${baloo.variable}`}>
       <head>
         {/* next/font cannot load this family, so it comes straight from Google Fonts */}
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

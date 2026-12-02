@@ -1,12 +1,20 @@
 'use client';
-// Mic calibration: measure room noise, then the player's voice, and set the speech threshold.
-// Also lets the player pick the input device and confirms the recognizer actually hears them.
+// Mic test: measure room noise, then the player's voice, and set the speech threshold.
+// The player says the picture words shown; each word the recognizer hears turns green.
+// Also lets the player pick the input device.
 import { useEffect, useRef, useState } from 'react';
 import { clampThreshold, gainFrom, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
+import { cardsHeard, type Card } from '../lib/game';
+import type { Strings } from '../lib/i18n';
 
 type Step = 'silence' | 'speak' | 'done';
 
 export default function Calibration(props: {
+  t: Strings;
+  lang: string;
+  /** Words the player is asked to say. */
+  words: Card[];
+  onOtherWords: () => void;
   analyser: AnalyserNode | null;
   threshold: number;
   onThreshold: (t: number) => void;
@@ -14,7 +22,6 @@ export default function Calibration(props: {
   onGain: (g: number) => void;
   gain: number;
   heard: string;
-  sayWord: string;
   engineLabel: string;
   devices: MediaDeviceInfo[];
   deviceId: string;
@@ -28,7 +35,7 @@ export default function Calibration(props: {
   onStart: () => void;
   onBack: () => void;
 }) {
-  const { analyser, threshold, onThreshold } = props;
+  const { analyser, threshold, onThreshold, t, words } = props;
   const [step, setStep] = useState<Step>('silence');
   const [secs, setSecs] = useState(2);
   const meterRef = useRef<HTMLDivElement>(null);
@@ -73,6 +80,16 @@ export default function Calibration(props: {
     return () => cancelAnimationFrame(raf);
   }, [analyser]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // which of the asked words the recognizer has written so far
+  const [got, setGot] = useState<boolean[]>([]);
+  useEffect(() => { setGot(words.map(() => false)); }, [words]);
+  useEffect(() => {
+    if (!props.heard) return;
+    const found = cardsHeard(props.heard, words, props.lang);
+    if (found.length) setGot((g) => words.map((_, i) => !!g[i] || found.includes(i)));
+  }, [props.heard, words, props.lang]);
+  const allGot = got.length > 0 && got.every(Boolean);
+
   const heardOk = props.heard.trim().length > 0;
   // the mic clearly hears the player but no text arrived for a while: this recognizer is not working here
   const [stuck, setStuck] = useState(false);
@@ -84,54 +101,68 @@ export default function Calibration(props: {
   }, [voiceOk, heardOk, step, props.engineLabel]);
   return (
     <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
-      <h2 className="title text-4xl">معايرة الميكروفون 🎚️</h2>
+      <h2 className="title text-4xl">{t.calTitle}</h2>
       <p className="text-white font-bold max-w-sm min-h-[3rem]">
-        {step === 'silence' && <>اسكت لحظة… نقيس ضجيج الغرفة ({secs})</>}
-        {step === 'speak' && <>الآن قل بصوتك الطبيعي: <b className="text-white text-xl" dir="auto">{props.sayWord}</b> ({secs})</>}
-        {step === 'done' && <>تم ✓ جرّب تقول أي كلمة وتأكد أن الشريط يصير أخضر وأن اللعبة تكتب ما قلته.</>}
+        {step === 'silence' && t.calSilence(secs)}
+        {step === 'speak' && t.calSpeak(secs)}
+        {step === 'done' && (allGot ? t.calAllHeard : t.calDone)}
       </p>
+
+      {step !== 'silence' && (
+        <div className="space-y-2">
+          <div className="flex justify-center gap-2" dir={t.dir} data-testid="calib-words">
+            {words.map((w, i) => (
+              <div key={w.word} data-word={w.word} className={`tile w-20 h-20 sm:w-24 sm:h-24 ${got[i] ? 'tile-hit' : ''}`}>
+                <span className="emoji text-3xl sm:text-4xl leading-none">{w.emoji}</span>
+                <span className="mt-1 text-sm sm:text-base font-black" dir="auto">{w.word}</span>
+              </div>
+            ))}
+          </div>
+          <button onClick={props.onOtherWords} className="text-sm text-white font-bold underline">{t.calOther}</button>
+        </div>
+      )}
 
       <div className="w-full max-w-sm">
         <div className="relative h-5 rounded-full bg-black/40 border-2 border-black overflow-hidden" dir="ltr">
           <div ref={meterRef} className="h-full rounded-full transition-[width] duration-75" style={{ width: 0 }} />
-          <div className="absolute top-0 bottom-0 w-0.5 bg-amber-300" style={{ left: `${meterPos(threshold) * 100}%` }} title="حد الالتقاط" />
+          <div className="absolute top-0 bottom-0 w-0.5 bg-amber-300" style={{ left: `${meterPos(threshold) * 100}%` }} title={t.threshold} />
         </div>
-        <label className="mt-4 block text-sm text-white font-bold">الحساسية</label>
+        <label className="mt-4 block text-sm text-white font-bold">{t.sensitivity}</label>
         <input type="range" min={0} max={100} dir="ltr" className="w-full accent-yellow-300"
           value={Math.round((1 - meterPos(threshold)) * 100)}
           onChange={(e) => onThreshold(clampThreshold(Math.pow(10, ((1 - Number(e.target.value) / 100) * 60 - 60) / 20)))} />
-        <div className="flex justify-between text-xs text-white/80" dir="ltr"><span>أقل</span><span>أعلى</span></div>
+        <div className="flex justify-between text-xs text-white/80" dir="ltr"><span>{t.less}</span><span>{t.more}</span></div>
       </div>
 
       <div className="w-full max-w-sm grid grid-cols-2 gap-2 text-sm">
-        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? '✓ المايك يلتقط صوتك' : '… بانتظار صوتك'}</div>
-        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ سمعنا: {props.heard}</> : '… لم يُكتب شيء بعد'}</div>
+        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? t.micHears : t.waitingVoice}</div>
+        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ {t.heard} {props.heard}</> : t.nothingYet}</div>
       </div>
-      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">صوت المايك عندك ضعيف، فرفعناه تلقائياً ×{props.gain.toFixed(0)} 🔊</p>}
+      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">{t.gainBoost(props.gain.toFixed(0))}</p>}
       <p className="text-xs text-white/80">{props.engineLabel}</p>
 
       {props.devices.length > 1 && (
         <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl bg-white text-black border-2 border-black px-3 py-2 text-sm">
-          {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-slate-900">{d.label || `ميكروفون ${i + 1}`}</option>)}
+          {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-slate-900">{d.label || t.micN(i + 1)}</option>)}
         </select>
       )}
       {props.showCloudToggle && (
         <label className="flex items-center gap-2 text-sm text-white">
           <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-yellow-300" />
-          إذا لم يُكتب كلامك: جرّب التعرف السحابي بدل التعرف على الجهاز
+          {t.cloudToggle}
         </label>
       )}
 
       {stuck && props.switchLabel && (
         <div className="panel max-w-sm space-y-2 text-sm">
-          <p className="font-bold">المايك يلتقط صوتك لكن هذا المحرك لا يكتب شيئاً على جهازك.</p>
+          <p className="font-bold">{t.stuck}</p>
           <button onClick={props.onSwitchEngine} className="btn-secondary w-full">{props.switchLabel}</button>
         </div>
       )}
 
       <div className="flex gap-3">
-        <button onClick={props.onStart} className="btn-primary">ابدأ الجولة ▶</button>
-        <button onClick={props.onBack} className="btn-secondary">رجوع</button>
+        <button onClick={props.onStart} className="btn-primary">{t.startRound}</button>
+        <button onClick={props.onBack} className="btn-secondary">{t.back}</button>
       </div>
     </section>
   );

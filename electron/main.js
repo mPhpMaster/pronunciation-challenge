@@ -13,7 +13,9 @@ const WHISPER = path.join(ROOT, 'whisper');
 // whisper.cpp built with Vulkan: runs on the graphics card (about 5x faster than the CPU).
 // If it cannot start or crashes on this PC, the CPU build in WHISPER is used instead.
 const WHISPER_GPU = path.join(ROOT, 'whisper-gpu');
-const MODELS = { en: 'ggml-base.en-q5_1.bin', ar: 'ggml-base-q5_1.bin' };
+// English has its own smaller-vocabulary model; Arabic and Korean use the multilingual one
+const MODELS = { en: 'ggml-base.en-q5_1.bin', ar: 'ggml-base-q5_1.bin', ko: 'ggml-base-q5_1.bin' };
+const langOf = (l) => (MODELS[l] ? l : 'en');
 let gpuFailed = false;
 
 // ---- log file (helps when something does not work on a player's PC) ----
@@ -104,7 +106,7 @@ async function warmUp(port) {
 }
 
 function ensureServer(lang) {
-  lang = lang === 'ar' ? 'ar' : 'en';
+  lang = langOf(lang);
   if (server && server.lang === lang) return server.ready;
   stopServer();
   const model = path.join(WHISPER, MODELS[lang]);
@@ -129,7 +131,7 @@ function ensureServer(lang) {
 }
 
 async function transcribe(wav, opts, retried = false) {
-  const lang = opts?.lang === 'ar' ? 'ar' : 'en';
+  const lang = langOf(opts?.lang);
   const st = await ensureServer(lang);
   if (!st.ok || !server) return { text: '', ms: 0, error: st.error || 'no-server' };
   const s = server;

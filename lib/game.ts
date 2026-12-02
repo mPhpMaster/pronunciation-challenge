@@ -70,11 +70,27 @@ export function classify(token: string, cards: Card[], lang: string): number {
   return sims.indexOf(best);
 }
 
+/**
+ * Korean recognizers often write quick short words without spaces ("곰공콩") or with a particle ("곰이").
+ * Split such a token into the card words it starts with, longest name first; other syllables are skipped.
+ */
+export function splitKorean(token: string, cards: Card[]): string[] {
+  const t = token.normalize('NFC');
+  const names = cards.flatMap((c) => [c.word, ...c.variants]).map((n) => n.normalize('NFC')).sort((a, b) => b.length - a.length);
+  const out: string[] = [];
+  for (let p = 0; p < t.length;) {
+    const n = names.find((x) => t.startsWith(x, p));
+    if (n) { out.push(n); p += n.length; } else p++;
+  }
+  return out;
+}
+
 export interface Judgement { hits: boolean[]; count: number; heard: number[] }
 
-/** Align what was heard with the expected sequence (longest common subsequence, order matters). */
-export function judge(transcript: string, seq: number[], cards: Card[], lang: string): Judgement {
-  const tokens = String(transcript || '').split(/[\s,.;!?،؛]+/).filter(Boolean).slice(0, 24);
+/** The cards (indices, in spoken order) named in a transcript. */
+export function cardsHeard(transcript: string, cards: Card[], lang: string): number[] {
+  let tokens = String(transcript || '').split(/[\s,.;!?،؛、。]+/).filter(Boolean).slice(0, 24);
+  if (lang.startsWith('ko')) tokens = tokens.flatMap((t) => (classify(t, cards, lang) >= 0 ? [t] : splitKorean(t, cards)));
   const heard: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
     // two-token names first ("ice cream"), then single tokens
@@ -83,6 +99,12 @@ export function judge(transcript: string, seq: number[], cards: Card[], lang: st
     const one = classify(tokens[i], cards, lang);
     if (one >= 0) heard.push(one);
   }
+  return heard;
+}
+
+/** Align what was heard with the expected sequence (longest common subsequence, order matters). */
+export function judge(transcript: string, seq: number[], cards: Card[], lang: string): Judgement {
+  const heard = cardsHeard(transcript, cards, lang);
   const n = seq.length, m = heard.length;
   const dp = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--)
