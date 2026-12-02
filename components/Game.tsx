@@ -15,10 +15,12 @@ import { WhisperListener } from '../lib/whisperListener';
 import { loadCalib, rmsOf, saveCalib } from '../lib/calibration';
 import Waveform from './Waveform';
 import Calibration from './Calibration';
+import ColorRush, { type RushHeard } from './ColorRush';
+import { RUSH_COLORS, rushLang } from '../lib/colorRush';
 import Metro from './Metro';
 import { Heart, Mic, Play, Rotate, Share, Trophy, Volume, X } from './Icons';
 
-type Phase = 'menu' | 'calibrate' | 'playing' | 'over';
+type Phase = 'menu' | 'calibrate' | 'playing' | 'over' | 'rush';
 type Engine = 'whisper' | 'browser';
 type Step = 'intro' | 'say' | 'judging' | 'result';
 interface Stats { score: number; lives: number; level: number; round: number; perfect: number; bestPerfect: number; rounds: number }
@@ -81,6 +83,8 @@ export default function Game() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cloud, setCloud] = useState(false);
   const [calibHeard, setCalibHeard] = useState('');
+  const [rush, setRush] = useState(false);
+  const [rushHeard, setRushHeard] = useState<RushHeard>({ text: '', n: 0 });
   const [calibWords, setCalibWords] = useState<Card[]>(() => pickCalibWords(LANGS[0].lang));
 
   const L = LANGS[langIdx];
@@ -184,6 +188,7 @@ export default function Game() {
 
   const handleTranscript = useCallback((text: string, isFinal: boolean) => {
     if (phaseRef.current === 'calibrate') { if (text) setCalibHeard(text.split(' | ')[0]); return; }
+    if (phaseRef.current === 'rush') { if (text) setRushHeard((h) => ({ text: text.split(' | ')[0], n: h.n + 1 })); return; }
     if (phaseRef.current !== 'playing') return;
     applyTranscript(text, isFinal);
   }, [applyTranscript]);
@@ -381,6 +386,16 @@ export default function Game() {
     beginGame();
   }, [openCalibration, teardownMic, setupMic, beginGame, deviceId, cloud]);
 
+  /** Barriers mode: the mic listens continuously (no rounds), and the recognizer is told to expect color names. */
+  const startRush = useCallback(async () => {
+    setMicErr('');
+    teardownMic();
+    if (!(await setupMic(deviceId, cloud, false))) return;
+    if (desktopRef.current) desktopRef.current.prompt = RUSH_COLORS.map((c) => c.names[rushLang(L.lang)][0]).join(', ') + '.';
+    setRushHeard({ text: '', n: 0 });
+    phaseRef.current = 'rush'; setPhase('rush');
+  }, [teardownMic, setupMic, deviceId, cloud, L.lang]);
+
   const finishCalibration = useCallback(() => {
     saveCalib({ threshold: calibRef.current, gain: gainRef.current, deviceId, cloud });
     setCalibHeard('');
@@ -482,11 +497,13 @@ export default function Game() {
             </div>
             <p className="text-xs muted">{t.needTiles(need)}</p>
             <p className="label pt-1">{t.mode}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => setTrick(false)} className={`chip ${!trick ? 'chip-on' : ''}`}>{t.modeNormal}</button>
-              <button onClick={() => setTrick(true)} className={`chip ${trick ? 'chip-on' : ''}`}>{t.modeTrick}</button>
+            <div className="grid grid-cols-3 gap-2">
+              <button onClick={() => { setTrick(false); setRush(false); }} className={`chip ${!trick && !rush ? 'chip-on' : ''}`}>{t.modeNormal}</button>
+              <button onClick={() => { setTrick(true); setRush(false); }} className={`chip ${trick && !rush ? 'chip-on' : ''}`}>{t.modeTrick}</button>
+              <button onClick={() => { setRush(true); setTrick(false); }} className={`chip ${rush ? 'chip-on' : ''}`}>{t.modeRush}</button>
             </div>
-            {trick && <p className="text-xs muted">{t.trickHint}</p>}
+            {trick && !rush && <p className="text-xs muted">{t.trickHint}</p>}
+            {rush && <p className="text-xs muted">{t.rushHint}</p>}
             {!IS_NATIVE && !DESKTOP && <>
             <p className="label pt-1">{t.engine}</p>
             <div className="grid grid-cols-2 gap-2">
@@ -498,7 +515,7 @@ export default function Game() {
             </>}
           </div>
 
-          <button onClick={startGame} className="btn-primary"><Play size={16} className="rtl:-scale-x-100" />{t.playNow}</button>
+          <button onClick={rush ? startRush : startGame} className="btn-primary"><Play size={16} className="rtl:-scale-x-100" />{t.playNow}</button>
           {!IS_NATIVE && <button onClick={openCalibration} className="btn-link"><Mic size={15} />{t.calibrateLink}</button>}
           {micErr && <p className="panel text-[var(--bad)] text-sm text-center max-w-sm">{micErr}</p>}
           {best > 0 && <p className="muted inline-flex items-center gap-1.5"><Trophy size={15} />{t.bestScore} <b className="tabular-nums text-[var(--text)] font-semibold">{best}</b></p>}
@@ -526,6 +543,18 @@ export default function Game() {
           onStart={finishCalibration}
           onBack={() => { teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }}
         />
+      )}
+
+      {/* ---------- BARRIERS ---------- */}
+      {phase === 'rush' && (
+        <>
+          <ColorRush lang={L.lang} heard={rushHeard} sfx={(k) => engineRef.current?.sfx(k)} onExit={quit} />
+          {env.debug && (
+            <form className="absolute bottom-2 inset-x-3 z-30 flex gap-2" onSubmit={(e) => { e.preventDefault(); handleTranscript(debugText, true); setDebugText(''); }}>
+              <input data-testid="debug-input" value={debugText} onChange={(e) => setDebugText(e.target.value)} className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2" placeholder="debug: type what you'd say" dir="auto" />
+            </form>
+          )}
+        </>
       )}
 
       {/* ---------- PLAYING ---------- */}
