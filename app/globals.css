@@ -2,34 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body { background: #7c3aed; color: #fff; }
-body { font-family: var(--font-baloo), var(--font-cairo), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+/* Rehearsal room at night: warm dark floor, one amber stage light, green/red only for right/wrong. */
+:root {
+  --bg: #161513;
+  --surface: #1e1c19;
+  --surface-2: #26231f;
+  --line: #36322c;
+  --text: #ece7df;
+  --muted: #9d958a;
+  --amber: #f5b83d;
+  --on-amber: #1c1405;
+  --ok: #5fd08a;
+  --bad: #ef5b5f;
+}
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-ui), var(--font-kr), system-ui, sans-serif; font-weight: 400; -webkit-tap-highlight-color: transparent; }
+html[lang='ko'] body { font-family: var(--font-kr), var(--font-ui), system-ui, sans-serif; }
 .emoji { font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; font-weight: 400; }
 
-/* sticker-style look: bright gradient, thick black outlines, hard shadows */
+/* the stage light swells slightly on each beat */
 .beat-bg {
   --pulse: 0;
   background:
-    radial-gradient(circle at 1px 1px, rgba(255,255,255,0.16) 2px, transparent 0) 0 0 / 26px 26px,
-    radial-gradient(70% 55% at 50% 45%, rgba(253, 224, 71, calc(0.10 + var(--pulse) * 0.28)), transparent 70%),
-    linear-gradient(160deg, #6d28d9 0%, #c026d3 45%, #f43f5e 78%, #fb923c 100%);
-  transform: scale(calc(1.03 + var(--pulse) * 0.015));
+    radial-gradient(70% 45% at 50% -5%, rgba(245, 184, 61, calc(0.06 + var(--pulse) * 0.07)), transparent 70%),
+    var(--bg);
 }
-.title { font-weight: 900; color: #fff; text-shadow: 0 4px 0 #000, 3px 0 0 #000, -3px 0 0 #000, 0 -3px 0 #000, 3px 3px 0 #000, -3px 3px 0 #000, 3px -3px 0 #000, -3px -3px 0 #000; letter-spacing: 0.01em; }
+.title { font-family: var(--font-display), var(--font-ui), var(--font-kr), sans-serif; font-weight: 700; color: var(--text); letter-spacing: -0.01em; line-height: 1.05; }
+
+/* metronome lights */
+.metro { display: inline-flex; gap: 6px; align-items: center; }
+.metro span { width: 8px; height: 8px; border-radius: 999px; background: var(--line); transition: background-color 60ms, box-shadow 60ms; }
+.metro span.down { width: 10px; height: 10px; }
+.metro span.on { background: var(--amber); box-shadow: 0 0 10px rgba(245, 184, 61, 0.7); }
+.metro-md { gap: 8px; }
+.metro-md span { width: 10px; height: 10px; }
+.metro-md span.down { width: 13px; height: 13px; }
 
 @layer components {
-  .tile { @apply flex flex-col items-center justify-center rounded-2xl sm:rounded-3xl bg-white text-black border-4 border-black shadow-[4px_5px_0_#000] transition-transform duration-100; }
-  .tile-active { @apply bg-yellow-300 scale-110 -rotate-3 shadow-[6px_8px_0_#000] z-10; }
-  .tile-hit { @apply bg-emerald-300; }
-  .tile-miss { @apply bg-rose-300; }
-  .panel { @apply rounded-3xl bg-white text-black border-4 border-black shadow-[5px_6px_0_#000] p-4; }
-  .label { @apply text-sm font-black text-black/70; }
-  .hud { @apply flex items-center gap-1 rounded-2xl bg-white text-black border-4 border-black shadow-[3px_4px_0_#000] px-3 py-2 font-black; }
-  .btn-primary { @apply rounded-full bg-yellow-300 text-black font-black text-2xl px-10 py-4 border-4 border-black shadow-[5px_6px_0_#000] active:translate-x-1 active:translate-y-1 active:shadow-none transition; }
-  .btn-secondary { @apply rounded-full bg-white text-black font-black px-5 py-3 border-4 border-black shadow-[3px_4px_0_#000] active:translate-x-0.5 active:translate-y-0.5 active:shadow-none transition; }
-  .chip { @apply flex items-center justify-center gap-2 rounded-2xl bg-white text-black border-4 border-black/20 px-3 py-2.5 font-black transition active:scale-95; }
-  .chip-on { @apply bg-yellow-300 border-black shadow-[3px_4px_0_#000]; }
-  .stat { @apply rounded-3xl bg-white text-black border-4 border-black shadow-[4px_5px_0_#000] py-3; }
-  .stat-n { @apply text-3xl font-black tabular-nums; }
-  .stat-l { @apply text-xs font-bold text-black/60 mt-1 px-1; }
+  /* drum pads */
+  .tile { @apply relative flex flex-col items-center justify-center rounded-xl border bg-[var(--surface)] border-[var(--line)] text-[var(--text)] shadow-[inset_0_-3px_0_rgba(0,0,0,0.35)] transition-[background-color,border-color,box-shadow] duration-75; }
+  .tile-active { @apply border-[var(--amber)] bg-[#33291a] shadow-[0_0_0_1px_var(--amber),0_0_28px_rgba(245,184,61,0.35)]; }
+  .tile-hit { @apply border-[var(--ok)] bg-[rgba(95,208,138,0.13)]; }
+  .tile-miss { @apply border-[var(--bad)] bg-[rgba(239,91,95,0.13)]; }
+  .panel { @apply rounded-2xl border border-[var(--line)] bg-[var(--surface)] text-[var(--text)] p-4; }
+  .label { @apply text-xs font-medium text-[var(--muted)]; }
+  .muted { @apply text-[var(--muted)]; }
+  .hud { @apply flex items-center gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 py-2 font-medium; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--amber)] text-[var(--on-amber)] font-semibold text-lg px-9 py-3.5 transition-transform active:scale-[0.98] hover:brightness-105; }
+  .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text)] font-medium px-5 py-3 transition-transform active:scale-[0.98] hover:border-[var(--muted)]; }
+  .btn-link { @apply inline-flex items-center gap-1.5 text-sm text-[var(--muted)] hover:text-[var(--text)] underline-offset-4 hover:underline; }
+  .chip { @apply flex items-center justify-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text)] px-3 py-2.5 text-sm font-medium transition-colors hover:border-[var(--muted)]; }
+  .chip-on { @apply border-[var(--amber)] bg-[rgba(245,184,61,0.12)] text-[var(--amber)] hover:border-[var(--amber)]; }
+  .stat { @apply rounded-2xl border border-[var(--line)] bg-[var(--surface)] py-3; }
+  .stat-n { @apply text-3xl font-semibold tabular-nums; }
+  .stat-l { @apply text-xs text-[var(--muted)] mt-1 px-1; }
 }

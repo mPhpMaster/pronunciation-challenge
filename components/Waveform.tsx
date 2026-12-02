@@ -36,7 +36,7 @@ export default function Waveform({ analyser, level, active, getLevel }: { analys
         const a = Math.min(1, amp(i));
         const bh = Math.max(3, a * h * 0.95);
         const x = i * (bw + gap), y = (h - bh) / 2;
-        g.fillStyle = active ? `rgba(253, 224, 71, ${0.55 + a * 0.45})` : 'rgba(255,255,255,0.35)';
+        g.fillStyle = active ? `rgba(245, 184, 61, ${0.5 + a * 0.5})` : 'rgba(236, 231, 223, 0.18)';
         g.beginPath(); (g as any).roundRect ? (g as any).roundRect(x, y, bw, bh, bw / 2) : g.rect(x, y, bw, bh); g.fill();
       }
       raf = requestAnimationFrame(draw);
@@ -45,5 +45,5 @@ export default function Waveform({ analyser, level, active, getLevel }: { analys
     return () => cancelAnimationFrame(raf);
   }, [getLevel, analyser, active]);
 
-  return <canvas ref={ref} className="w-full h-14" aria-label="مؤشر الميكروفون" />;
+  return <canvas ref={ref} className="w-full h-14" aria-label="mic" />;
 }

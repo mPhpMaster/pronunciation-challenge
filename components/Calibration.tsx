@@ -2,6 +2,7 @@
 // Mic test: measure room noise, then the player's voice, and set the speech threshold.
 // The player says the picture words shown; each word the recognizer hears turns green.
 // Also lets the player pick the input device.
+import { Check, Mic, Rotate } from './Icons';
 import { useEffect, useRef, useState } from 'react';
 import { clampThreshold, gainFrom, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
 import { cardsHeard, type Card } from '../lib/game';
@@ -57,7 +58,7 @@ export default function Calibration(props: {
       const now = performance.now();
       if (meterRef.current) {
         meterRef.current.style.width = `${meterPos(rms) * 100}%`;
-        meterRef.current.style.backgroundColor = rms > thrRef.current ? '#34d399' : '#fde047';
+        meterRef.current.style.backgroundColor = rms > thrRef.current ? '#5fd08a' : '#9d958a';
       }
       if (rms > thrRef.current) { peakSeen.current = Math.max(peakSeen.current, rms); setVoiceOk(true); }
       if (phase === 'silence') {
@@ -101,11 +102,12 @@ export default function Calibration(props: {
   }, [voiceOk, heardOk, step, props.engineLabel]);
   return (
     <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
-      <h2 className="title text-4xl">{t.calTitle}</h2>
-      <p className="text-white font-bold max-w-sm min-h-[3rem]">
+      <Mic size={28} className="text-[var(--amber)]" />
+      <h2 className="text-3xl font-semibold">{t.calTitle}</h2>
+      <p className="muted max-w-sm min-h-[3rem]">
         {step === 'silence' && t.calSilence(secs)}
         {step === 'speak' && t.calSpeak(secs)}
-        {step === 'done' && (allGot ? t.calAllHeard : t.calDone)}
+        {step === 'done' && (allGot ? <span className="text-[var(--ok)]">{t.calAllHeard}</span> : t.calDone)}
       </p>
 
       {step !== 'silence' && (
@@ -114,48 +116,48 @@ export default function Calibration(props: {
             {words.map((w, i) => (
               <div key={w.word} data-word={w.word} className={`tile w-20 h-20 sm:w-24 sm:h-24 ${got[i] ? 'tile-hit' : ''}`}>
                 <span className="emoji text-3xl sm:text-4xl leading-none">{w.emoji}</span>
-                <span className="mt-1 text-sm sm:text-base font-black" dir="auto">{w.word}</span>
+                <span className="mt-1 text-sm sm:text-base font-medium" dir="auto">{w.word}</span>
               </div>
             ))}
           </div>
-          <button onClick={props.onOtherWords} className="text-sm text-white font-bold underline">{t.calOther}</button>
+          <button onClick={props.onOtherWords} className="btn-link"><Rotate size={14} />{t.calOther}</button>
         </div>
       )}
 
       <div className="w-full max-w-sm">
-        <div className="relative h-5 rounded-full bg-black/40 border-2 border-black overflow-hidden" dir="ltr">
+        <div className="relative h-2.5 rounded-full bg-[var(--surface-2)] overflow-hidden" dir="ltr">
           <div ref={meterRef} className="h-full rounded-full transition-[width] duration-75" style={{ width: 0 }} />
-          <div className="absolute top-0 bottom-0 w-0.5 bg-amber-300" style={{ left: `${meterPos(threshold) * 100}%` }} title={t.threshold} />
+          <div className="absolute top-0 bottom-0 w-0.5 bg-[var(--text)]" style={{ left: `${meterPos(threshold) * 100}%` }} title={t.threshold} />
         </div>
-        <label className="mt-4 block text-sm text-white font-bold">{t.sensitivity}</label>
-        <input type="range" min={0} max={100} dir="ltr" className="w-full accent-yellow-300"
+        <label className="mt-4 block label">{t.sensitivity}</label>
+        <input type="range" min={0} max={100} dir="ltr" className="w-full accent-[#f5b83d]"
           value={Math.round((1 - meterPos(threshold)) * 100)}
           onChange={(e) => onThreshold(clampThreshold(Math.pow(10, ((1 - Number(e.target.value) / 100) * 60 - 60) / 20)))} />
-        <div className="flex justify-between text-xs text-white/80" dir="ltr"><span>{t.less}</span><span>{t.more}</span></div>
+        <div className="flex justify-between text-xs muted" dir="ltr"><span>{t.less}</span><span>{t.more}</span></div>
       </div>
 
       <div className="w-full max-w-sm grid grid-cols-2 gap-2 text-sm">
-        <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? t.micHears : t.waitingVoice}</div>
-        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ {t.heard} {props.heard}</> : t.nothingYet}</div>
+        <div className={`rounded-xl border px-3 py-2 ${voiceOk ? 'border-[var(--ok)] text-[var(--ok)]' : 'border-[var(--line)] muted'}`}>{voiceOk ? <><Check size={14} className="inline -mt-0.5" /> {t.micHears}</> : t.waitingVoice}</div>
+        <div className={`rounded-xl border px-3 py-2 ${heardOk ? 'border-[var(--ok)] text-[var(--ok)]' : 'border-[var(--line)] muted'}`} dir="auto">{heardOk ? <>{t.heard} {props.heard}</> : t.nothingYet}</div>
       </div>
-      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">{t.gainBoost(props.gain.toFixed(0))}</p>}
-      <p className="text-xs text-white/80">{props.engineLabel}</p>
+      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-[var(--amber)]">{t.gainBoost(props.gain.toFixed(0))}</p>}
+      <p className="text-xs muted">{props.engineLabel}</p>
 
       {props.devices.length > 1 && (
-        <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl bg-white text-black border-2 border-black px-3 py-2 text-sm">
-          {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-slate-900">{d.label || t.micN(i + 1)}</option>)}
+        <select value={props.deviceId} onChange={(e) => props.onDevice(e.target.value)} className="w-full max-w-sm rounded-xl border border-[var(--line)] bg-[var(--surface-2)] text-[var(--text)] px-3 py-2 text-sm">
+          {props.devices.map((d, i) => <option key={d.deviceId} value={d.deviceId} className="bg-[#1e1c19]">{d.label || t.micN(i + 1)}</option>)}
         </select>
       )}
       {props.showCloudToggle && (
-        <label className="flex items-center gap-2 text-sm text-white">
-          <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-yellow-300" />
+        <label className="flex items-center gap-2 text-sm muted">
+          <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-[#f5b83d]" />
           {t.cloudToggle}
         </label>
       )}
 
       {stuck && props.switchLabel && (
         <div className="panel max-w-sm space-y-2 text-sm">
-          <p className="font-bold">{t.stuck}</p>
+          <p>{t.stuck}</p>
           <button onClick={props.onSwitchEngine} className="btn-secondary w-full">{props.switchLabel}</button>
         </div>
       )}

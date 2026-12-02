@@ -15,6 +15,8 @@ import { WhisperListener } from '../lib/whisperListener';
 import { loadCalib, rmsOf, saveCalib } from '../lib/calibration';
 import Waveform from './Waveform';
 import Calibration from './Calibration';
+import Metro from './Metro';
+import { Heart, Mic, Play, Rotate, Share, Trophy, Volume, X } from './Icons';
 
 type Phase = 'menu' | 'calibrate' | 'playing' | 'over';
 type Engine = 'whisper' | 'browser';
@@ -54,6 +56,8 @@ export default function Game() {
   const [board, setBoard] = useState<Board | null>(null);
   const [step, setStep] = useState<Step>('intro');
   const [count, setCount] = useState(INTRO_BEATS);
+  const [beat, setBeat] = useState(-1);
+  const beatRef = useRef(-1);
   const [active, setActive] = useState(-1);
   const [hits, setHits] = useState<boolean[]>([]);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
@@ -252,6 +256,8 @@ export default function Game() {
       if (eng && eng.running && phaseRef.current === 'playing' && boardRef.current) {
         const pos = eng.beatPosition();
         if (pulseRef.current) pulseRef.current.style.setProperty('--pulse', String(Math.max(0, 1 - (pos - Math.floor(pos)) * 2.2)));
+        const bi = Math.floor(pos);
+        if (bi !== beatRef.current) { beatRef.current = bi; setBeat(bi); }
         const r = rt.current;
         const rel = pos - r.startBeat;
         const sayEnd = INTRO_BEATS + TILES;
@@ -409,85 +415,82 @@ export default function Game() {
     return (
       <main className="min-h-dvh flex items-center justify-center p-6 text-center">
         <div className="panel max-w-md space-y-5">
-          <div className="emoji text-6xl">🎤</div>
-          <h1 className="text-2xl font-black">{t.openInBrowser}</h1>
-          <p className="leading-relaxed">
+          <Mic size={36} className="mx-auto text-[var(--amber)]" />
+          <h1 className="text-xl font-semibold">{t.openInBrowser}</h1>
+          <p className="leading-relaxed muted">
             {env.reason === 'inapp' && t.inApp}
             {env.reason === 'insecure' && t.insecure}
             {env.reason === 'nospeech' && t.noSpeech}
           </p>
           <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(location.href).then(() => setToast(t.linkCopied))}>{t.copyLink}</button>
-          {toast && <p className="font-bold text-emerald-700">{toast}</p>}
+          {toast && <p className="text-[var(--ok)]">{toast}</p>}
         </div>
       </main>
     );
   }
 
+  const bpm = bpmFor(diff, stats.level);
   return (
     <main className={`relative min-h-dvh overflow-hidden select-none ${shake ? 'animate-shake' : ''}`} key={`shake-${shake}`}>
       <div ref={pulseRef} className="beat-bg pointer-events-none absolute inset-0" />
-      {flash && <div key={flash.key} className={`pointer-events-none absolute inset-0 z-30 animate-flash ${flash.color === 'green' ? 'bg-emerald-300' : 'bg-rose-500'}`} />}
+      {flash && <div key={flash.key} className={`pointer-events-none absolute inset-0 z-30 animate-flash ${flash.color === 'green' ? 'bg-[var(--ok)]' : 'bg-[var(--bad)]'}`} />}
 
       {/* ---------- PRELOADER ---------- */}
       {phase === 'menu' && needsPreload && (
-        <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-6 p-6 text-center">
-          <div className="emoji text-7xl animate-bounce">🧠</div>
-          <h2 className="title text-3xl">{t.preloadTitle}</h2>
-          <p className="text-white/80 max-w-sm">{t.preloadText}</p>
+        <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
+          <Metro bpm={92} />
+          <h2 className="text-2xl font-semibold">{t.preloadTitle}</h2>
+          <p className="muted max-w-sm">{t.preloadText}</p>
           <div className="w-full max-w-sm">
-            <div className="h-5 rounded-full bg-white border-4 border-black overflow-hidden" dir="ltr">
-              <div className="h-full bg-yellow-300 transition-all" style={{ width: `${pct}%` }} />
+            <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden" dir="ltr">
+              <div className="h-full bg-[var(--amber)] transition-[width]" style={{ width: `${pct}%` }} />
             </div>
-            <div className="mt-2 text-sm text-white/80 tabular-nums" dir="ltr">
+            <div className="mt-2 text-sm muted tabular-nums" dir="ltr">
               {model.state === 'error' ? '' : pct >= 99.9 ? 'Warming up…' : model.progress.total ? `${mb(model.progress.loaded)} / ${mb(model.progress.total)} MB` : 'Connecting…'}
             </div>
           </div>
-          {model.state === 'error' && <p className="text-yellow-200 text-sm max-w-sm">{t.preloadError}</p>}
-          {env.webSpeech && <button className="text-sm text-white underline" onClick={() => { setSkipPreload(true); setEngine('browser'); }}>{t.playWithBrowser}</button>}
+          {model.state === 'error' && <p className="text-[var(--bad)] text-sm max-w-sm">{t.preloadError}</p>}
+          {env.webSpeech && <button className="btn-link" onClick={() => { setSkipPreload(true); setEngine('browser'); }}>{t.playWithBrowser}</button>}
         </section>
       )}
 
       {/* ---------- MENU ---------- */}
       {phase === 'menu' && !needsPreload && (
-        <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-6 p-5">
-          <div className="text-center animate-pop">
-            <div className="flex justify-center gap-2 mb-3" dir="ltr">
-              {['🐱', '🎩', '🦇', '🐱'].map((e, i) => <div key={i} className={`tile w-16 h-16 text-4xl ${i === 1 ? 'tile-active' : ''}`}><span className="emoji">{e}</span></div>)}
-            </div>
-            <h1 className="title text-5xl sm:text-7xl" dir="ltr">Pronunciation <span className="text-yellow-300">Challenge</span></h1>
-            <p className="title text-2xl mt-1">{t.subtitle}</p>
-            <p className="mt-2 text-white/90 font-bold">{t.tagline}</p>
+        <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-7 p-5">
+          <div className="text-center">
+            <Metro bpm={92} />
+            <h1 className="title text-5xl sm:text-6xl mt-4" dir="ltr">Pronunciation <span className="text-[var(--amber)]">Challenge</span></h1>
+            <p className="mt-3 text-lg">{t.subtitle}</p>
+            <p className="mt-1 muted">{t.tagline}</p>
           </div>
 
           <div className="panel w-full max-w-md space-y-3">
             <p className="label">{t.wordsLang}</p>
             <div className="grid grid-cols-3 gap-2">
               {LANGS.map((l, i) => (
-                <button key={l.lang} onClick={() => setLangIdx(i)} className={`chip ${i === langIdx ? 'chip-on' : ''}`}>
-                  <span className="rounded-md bg-black text-white px-2 text-sm">{l.badge}</span>{l.label}
-                </button>
+                <button key={l.lang} onClick={() => setLangIdx(i)} className={`chip ${i === langIdx ? 'chip-on' : ''}`}>{l.label}</button>
               ))}
             </div>
-            <p className="label">{t.difficulty}</p>
+            <p className="label pt-1">{t.difficulty}</p>
             <div className="grid grid-cols-3 gap-2">
               {DIFFS.map((d) => <button key={d} onClick={() => setDiff(d)} className={`chip ${d === diff ? 'chip-on' : ''}`}>{t.diff[d]}</button>)}
             </div>
-            <p className="text-xs text-black/60">{t.needTiles(need)}</p>
+            <p className="text-xs muted">{t.needTiles(need)}</p>
             {!IS_NATIVE && !DESKTOP && <>
-            <p className="label">{t.engine}</p>
+            <p className="label pt-1">{t.engine}</p>
             <div className="grid grid-cols-2 gap-2">
-              <button disabled={!env.webSpeech} className={`chip text-sm ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>{t.browserEngine}</button>
-              <button className={`chip text-sm ${engine === 'whisper' ? 'chip-on' : ''}`} onClick={() => { setEngine('whisper'); setSkipPreload(false); }}>
-                Whisper AI {model.state === 'ready' ? `✓` : ''}
+              <button disabled={!env.webSpeech} className={`chip ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>{t.browserEngine}</button>
+              <button className={`chip ${engine === 'whisper' ? 'chip-on' : ''}`} onClick={() => { setEngine('whisper'); setSkipPreload(false); }}>
+                Whisper AI {model.state === 'ready' ? '✓' : ''}
               </button>
             </div>
             </>}
           </div>
 
-          <button onClick={startGame} className="btn-primary">{t.playNow}</button>
-          {!IS_NATIVE && <button onClick={openCalibration} className="text-sm text-white font-bold underline">{t.calibrateLink}</button>}
-          {micErr && <p className="panel text-rose-700 text-sm text-center max-w-sm">{micErr}</p>}
-          {best > 0 && <p className="text-white font-bold">{t.bestScore} <b className="tabular-nums">{best}</b></p>}
+          <button onClick={startGame} className="btn-primary"><Play size={16} className="rtl:-scale-x-100" />{t.playNow}</button>
+          {!IS_NATIVE && <button onClick={openCalibration} className="btn-link"><Mic size={15} />{t.calibrateLink}</button>}
+          {micErr && <p className="panel text-[var(--bad)] text-sm text-center max-w-sm">{micErr}</p>}
+          {best > 0 && <p className="muted inline-flex items-center gap-1.5"><Trophy size={15} />{t.bestScore} <b className="tabular-nums text-[var(--text)] font-semibold">{best}</b></p>}
         </section>
       )}
 
@@ -517,60 +520,65 @@ export default function Game() {
       {/* ---------- PLAYING ---------- */}
       {phase === 'playing' && board && (
         <section className="relative z-10 min-h-dvh flex flex-col p-3 sm:p-6">
-          <header className="flex items-center justify-between">
-            <div className="hud" aria-label={t.lives}>{Array.from({ length: LIVES }).map((_, i) => <span key={i} className={`emoji ${i < stats.lives ? '' : 'opacity-25 grayscale'}`}>❤️</span>)}</div>
-            <div className="hud flex-col !py-1 text-center">
-              <div className="text-2xl font-black tabular-nums leading-none">{stats.score}</div>
-              <div className="text-[11px] font-bold">{t.level} {stats.level} · <span dir="ltr">{bpmFor(diff, stats.level)} BPM</span></div>
+          <header className="flex items-center justify-between gap-2">
+            <div className="hud text-[var(--bad)]" aria-label={t.lives}>
+              {Array.from({ length: LIVES }).map((_, i) => <Heart key={i} size={18} fill={i < stats.lives ? 'currentColor' : 'none'} className={i < stats.lives ? '' : 'opacity-40 text-[var(--muted)]'} />)}
             </div>
-            <button onClick={quit} className="hud" aria-label={t.quit}>✕</button>
+            <div className="hud flex-col !gap-1 !py-1.5 text-center">
+              <div className="text-xl font-semibold tabular-nums leading-none">{stats.score}</div>
+              <Metro beat={beat} size="sm" />
+            </div>
+            <button onClick={quit} className="hud muted hover:text-[var(--text)]" aria-label={t.quit}><X size={18} /></button>
           </header>
 
-          <div className="flex justify-center gap-2 mt-4" dir="ltr" aria-label={t.rounds}>
-            {Array.from({ length: ROUNDS_PER_LEVEL }).map((_, i) => (
-              <div key={i} className={`w-9 h-9 rounded-full border-4 border-black grid place-items-center font-black ${i + 1 < stats.round ? 'bg-emerald-300' : i + 1 === stats.round ? 'bg-yellow-300 scale-110' : 'bg-white/60'}`}>{i + 1}</div>
-            ))}
+          <div className="flex items-center justify-center gap-3 mt-4 text-xs muted" aria-label={t.rounds}>
+            <span>{t.level} {stats.level} · <span dir="ltr">{bpm} BPM</span></span>
+            <span className="flex gap-1.5" dir="ltr">
+              {Array.from({ length: ROUNDS_PER_LEVEL }).map((_, i) => (
+                <span key={i} className={`h-1.5 w-6 rounded-full ${i + 1 < stats.round ? 'bg-[var(--ok)]' : i + 1 === stats.round ? 'bg-[var(--amber)]' : 'bg-[var(--line)]'}`} />
+              ))}
+            </span>
           </div>
 
           <div className="flex-1 flex flex-col items-center justify-center gap-5">
-            <div key={board.key} className="grid grid-cols-4 gap-2 sm:gap-4 w-full max-w-2xl" dir={t.dir}>
+            <div key={board.key} className="grid grid-cols-4 gap-2 sm:gap-3 w-full max-w-2xl animate-fade" dir={t.dir}>
               {board.seq.map((ci, i) => {
                 const card = board.cards[ci];
                 const hit = hits[i];
                 const cls = step === 'result' ? (hit ? 'tile-hit' : 'tile-miss') : i === active ? 'tile-active' : hit ? 'tile-hit' : '';
                 return (
-                  <div key={i} data-testid="tile" data-word={card.word} className={`tile aspect-square animate-pop ${cls}`} style={{ animationDelay: `${i * 35}ms` }}>
-                    <span className="emoji text-[2.6rem] sm:text-7xl leading-none">{card.emoji}</span>
-                    {(board.labels || step === 'result') && <span className="mt-1 text-xs sm:text-lg font-black" dir="auto">{card.word}</span>}
+                  <div key={i} data-testid="tile" data-word={card.word} className={`tile aspect-square ${cls}`}>
+                    <span className="emoji text-[2.5rem] sm:text-6xl leading-none">{card.emoji}</span>
+                    {(board.labels || step === 'result') && <span className="mt-1.5 text-xs sm:text-base font-medium" dir="auto">{card.word}</span>}
                   </div>
                 );
               })}
             </div>
 
             <div className="min-h-[5.5rem] text-center">
-              {step === 'intro' && <div key={count} className="title text-6xl animate-pop">{count}</div>}
-              {step === 'say' && <div className="title text-4xl animate-pop">{t.sayNow}</div>}
-              {step === 'judging' && <div className="title text-2xl animate-pulse">{t.judging}</div>}
+              {step === 'intro' && <div className="title text-6xl tabular-nums text-[var(--amber)]">{count}</div>}
+              {step === 'say' && <div className="text-3xl font-semibold text-[var(--amber)]">{t.sayNow}</div>}
+              {step === 'judging' && <div className="text-xl muted">{t.judging}</div>}
               {step === 'result' && verdict && (
-                <div className="animate-pop">
-                  <div className={`title text-4xl ${verdict.pass ? 'text-yellow-300' : ''}`}>{verdict.count === TILES ? t.perfect : verdict.pass ? t.passed : t.failed}</div>
-                  <div className="mt-1 font-bold text-white">
+                <div className="animate-fade">
+                  <div className={`text-3xl font-semibold ${verdict.pass ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{verdict.count === TILES ? t.perfect : verdict.pass ? t.passed : t.failed}</div>
+                  <div className="mt-1 muted">
                     {t.score(verdict.count, TILES)}{verdict.onBeat !== null && <> · {t.onBeat(verdict.onBeat, TILES)}</>}
                   </div>
                 </div>
               )}
-              {step !== 'intro' && liveHeard && <p className="mt-1 text-white/90 text-sm" dir="auto">{t.heard} {liveHeard}</p>}
+              {step !== 'intro' && liveHeard && <p className="mt-1 muted text-sm" dir="auto">{t.heard} {liveHeard}</p>}
             </div>
           </div>
 
           <footer className="space-y-1">
             <Waveform analyser={analyser} level={micLevel} active={step === 'say'} getLevel={IS_NATIVE ? nativeLevel : undefined} />
-            <div className="text-center text-xs text-white/80">
-              🎙️ {DESKTOP ? t.footDesktop : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? t.footListening(speech.local) : t.footStarting}
+            <div className="flex items-center justify-center gap-1.5 text-xs muted">
+              <Mic size={13} />{DESKTOP ? t.footDesktop : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? t.footListening(speech.local) : t.footStarting}
             </div>
             {env.debug && (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyTranscript(debugText, true); setDebugText(''); }}>
-                <input data-testid="debug-input" value={debugText} onChange={(e) => setDebugText(e.target.value)} className="flex-1 rounded bg-white text-black px-3 py-2" placeholder="debug: type what you'd say" dir="auto" />
+                <input data-testid="debug-input" value={debugText} onChange={(e) => setDebugText(e.target.value)} className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2" placeholder="debug: type what you'd say" dir="auto" />
               </form>
             )}
           </footer>
@@ -580,22 +588,22 @@ export default function Game() {
       {/* ---------- GAME OVER ---------- */}
       {phase === 'over' && (
         <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-5 text-center">
-          <h2 className="title text-5xl animate-pop">{t.gameOver}</h2>
-          {newRecord && <div className="animate-pop rounded-full bg-yellow-300 border-4 border-black px-4 py-1 font-black">{t.newRecord}</div>}
+          <h2 className="title text-5xl">{t.gameOver}</h2>
+          {newRecord && <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--amber)] text-[var(--amber)] px-3 py-1 text-sm font-medium"><Trophy size={15} />{t.newRecord}</div>}
           <div className="grid grid-cols-3 gap-3 w-full max-w-md">
-            <div className="stat"><div className="stat-n">{stats.score}</div><div className="stat-l">{t.points}</div></div>
+            <div className="stat"><div className="stat-n text-[var(--amber)]">{stats.score}</div><div className="stat-l">{t.points}</div></div>
             <div className="stat"><div className="stat-n">{stats.level}</div><div className="stat-l">{t.level}</div></div>
             <div className="stat"><div className="stat-n">{stats.bestPerfect}</div><div className="stat-l">{t.perfectStreak}</div></div>
           </div>
           {missed.length > 0 && (
             <div className="panel w-full max-w-md space-y-3">
-              <p className="label">{t.missedTitle}</p>
+              <p className="label inline-flex items-center gap-1.5"><Volume size={14} />{t.missedTitle}</p>
               {missed.slice(-3).map((cards, k) => (
                 <div key={k} className="flex justify-center gap-2" dir="ltr">
                   {cards.map((cd) => (
-                    <button key={cd.word} onClick={() => speak(cd.word, L.lang)} className="tile w-20 h-20 active:scale-95">
+                    <button key={cd.word} onClick={() => speak(cd.word, L.lang)} className="tile w-20 h-20 hover:border-[var(--amber)]">
                       <span className="emoji text-3xl leading-none">{cd.emoji}</span>
-                      <span className="text-xs font-black" dir="auto">{cd.word}</span>
+                      <span className="mt-1 text-xs font-medium" dir="auto">{cd.word}</span>
                     </button>
                   ))}
                 </div>
@@ -603,12 +611,12 @@ export default function Game() {
             </div>
           )}
           <div className="flex flex-wrap justify-center gap-3">
-            <button onClick={startGame} className="btn-primary">{t.playAgain}</button>
-            <button onClick={share} className="btn-secondary">{t.challenge}</button>
+            <button onClick={startGame} className="btn-primary"><Rotate size={16} />{t.playAgain}</button>
+            <button onClick={share} className="btn-secondary"><Share size={16} />{t.challenge}</button>
             <button onClick={() => { phaseRef.current = 'menu'; setPhase('menu'); }} className="btn-secondary">{t.menu}</button>
-            {!IS_NATIVE && <button onClick={openCalibration} className="btn-secondary">{t.micButton}</button>}
+            {!IS_NATIVE && <button onClick={openCalibration} className="btn-secondary"><Mic size={16} />{t.micButton}</button>}
           </div>
-          {toast && <p className="panel font-bold text-emerald-700">{toast}</p>}
+          {toast && <p className="text-[var(--ok)] text-sm">{toast}</p>}
         </section>
       )}
     </main>

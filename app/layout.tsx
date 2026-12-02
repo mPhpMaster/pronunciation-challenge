@@ -1,20 +1,22 @@
 import type { Metadata, Viewport } from 'next';
-import { Baloo_Bhaijaan_2, Cairo } from 'next/font/google';
+import { Baloo_Bhaijaan_2, Noto_Sans_KR, Readex_Pro } from 'next/font/google';
 import './globals.css';
 
-const cairo = Cairo({ subsets: ['arabic', 'latin'], weight: ['400', '700', '900'], variable: '--font-cairo' });
-const baloo = Baloo_Bhaijaan_2({ subsets: ['arabic', 'latin'], weight: ['500', '700', '800'], variable: '--font-baloo' });
+const ui = Readex_Pro({ subsets: ['arabic', 'latin'], weight: ['400', '500', '600'], variable: '--font-ui' });
+const kr = Noto_Sans_KR({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '--font-kr', preload: false });
+// only for the logo and the big countdown number
+const display = Baloo_Bhaijaan_2({ subsets: ['arabic', 'latin'], weight: ['700'], variable: '--font-display' });
 
 export const metadata: Metadata = {
-  title: 'Pronunciation Challenge | تحدي النطق',
+  title: 'Pronunciation Challenge',
   description: '8 صور، كلمات متشابهة، وإيقاع ما يرحم. قل كل كلمة على الإيقاع بدون ما يتلخبط لسانك!',
-  openGraph: { title: 'تحدي النطق 🎤', description: 'cat, hat, bat, cat… تقدر تقولها على الإيقاع؟' },
+  openGraph: { title: 'Pronunciation Challenge', description: 'cat, hat, bat, cat… تقدر تقولها على الإيقاع؟' },
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#7c3aed' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#161513' };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" dir="ltr" className={`${cairo.variable} ${baloo.variable}`}>
+    <html lang="en" dir="ltr" className={`${ui.variable} ${kr.variable} ${display.variable}`}>
       <head>
         {/* next/font cannot load this family, so it comes straight from Google Fonts */}
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
