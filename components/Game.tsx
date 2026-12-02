@@ -434,7 +434,8 @@ export default function Game() {
             <div className="flex justify-center gap-2 mb-3" dir="ltr">
               {['🐱', '🎩', '🦇', '🐱'].map((e, i) => <div key={i} className={`tile w-16 h-16 text-4xl ${i === 1 ? 'tile-active' : ''}`}><span className="emoji">{e}</span></div>)}
             </div>
-            <h1 className="title text-5xl sm:text-7xl">قلها على <span className="text-yellow-300">الإيقاع!</span></h1>
+            <h1 className="title text-5xl sm:text-7xl" dir="ltr">Pronunciation <span className="text-yellow-300">Challenge</span></h1>
+            <p className="title text-2xl mt-1">قلها على الإيقاع!</p>
             <p className="mt-2 text-white/90 font-bold">8 صور، كلمات متشابهة، وإيقاع ما يرحم 🎵</p>
           </div>
 

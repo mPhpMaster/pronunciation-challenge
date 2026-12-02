@@ -1,6 +1,6 @@
 {
   "name": "pronunciation-challenge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -36,7 +36,7 @@
   "main": "electron/main.js",
   "build": {
     "appId": "com.mphpmaster.sayitonbeat",
-    "productName": "Say It On The Beat",
+    "productName": "Pronunciation Challenge",
     "files": [
       "electron/**/*",
       "package.json"
@@ -69,8 +69,8 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "SayItOnTheBeat-Setup.${ext}",
-      "shortcutName": "قلها على الإيقاع"
+      "artifactName": "PronunciationChallenge-Setup.${ext}",
+      "shortcutName": "Pronunciation Challenge"
     },
     "directories": {
       "output": "dist-electron"

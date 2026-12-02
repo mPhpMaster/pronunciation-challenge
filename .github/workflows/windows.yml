@@ -85,7 +85,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: say-it-on-the-beat-windows
+          name: pronunciation-challenge-windows
           path: dist-electron/*.exe
 
       - name: Publish GitHub release for this version (once per version)
@@ -94,5 +94,5 @@ jobs:
           tag="v$(node -p "require('./package.json').version")"
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag already exists"; exit 0; fi
           gh release create "$tag" dist-electron/*.exe --target "$GITHUB_SHA" \
-            --title "قلها على الإيقاع $tag (Windows)" \
-            --notes "برنامج ويندوز للعبة. حمّل SayItOnTheBeat-Setup.exe وشغّله. ويندوز بيحذّرك لأن البرنامج غير موقّع: اضغط More info ثم Run anyway. التعرف على الكلام يشتغل على الكمبيوتر نفسه (whisper.cpp)."
+            --title "Pronunciation Challenge $tag (Windows)" \
+            --notes "برنامج ويندوز للعبة. حمّل PronunciationChallenge-Setup.exe وشغّله. ويندوز بيحذّرك لأن البرنامج غير موقّع: اضغط More info ثم Run anyway. التعرف على الكلام يشتغل على الكمبيوتر نفسه (whisper.cpp)."

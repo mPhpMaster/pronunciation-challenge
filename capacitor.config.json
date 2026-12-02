@@ -1,6 +1,6 @@
 {
   "appId": "com.mphpmaster.sayitonbeat",
-  "appName": "قلها على الإيقاع",
+  "appName": "Pronunciation Challenge",
   "webDir": "out",
   "android": { "allowMixedContent": false }
 }

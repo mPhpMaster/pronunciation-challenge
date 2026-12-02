@@ -1,4 +1,4 @@
-# قلها على الإيقاع — Say It On The Beat (Web)
+# Pronunciation Challenge — قلها على الإيقاع
 
 A browser game in the "say the word on the beat" genre: eight picture tiles made of
 similar-sounding words (cat / hat / bat …), a whistled beat, and a highlight that moves

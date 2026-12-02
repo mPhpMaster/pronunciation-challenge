@@ -6,7 +6,7 @@ const cairo = Cairo({ subsets: ['arabic', 'latin'], weight: ['400', '700', '900'
 const baloo = Baloo_Bhaijaan_2({ subsets: ['arabic', 'latin'], weight: ['500', '700', '800'], variable: '--font-baloo' });
 
 export const metadata: Metadata = {
-  title: 'قلها على الإيقاع | تحدي النطق',
+  title: 'Pronunciation Challenge | تحدي النطق',
   description: '8 صور، كلمات متشابهة، وإيقاع ما يرحم. قل كل كلمة على الإيقاع بدون ما يتلخبط لسانك!',
   openGraph: { title: 'تحدي النطق 🎤', description: 'cat, hat, bat, cat… تقدر تقولها على الإيقاع؟' },
 };

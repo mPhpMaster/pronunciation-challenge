@@ -101,7 +101,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 function createWindow() {
   const win = new BrowserWindow({
     width: 520, height: 900, minWidth: 380, minHeight: 640,
-    backgroundColor: '#7c3aed', autoHideMenuBar: true, title: 'قلها على الإيقاع',
+    backgroundColor: '#7c3aed', autoHideMenuBar: true, title: 'Pronunciation Challenge',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false, autoplayPolicy: 'no-user-gesture-required' },
   });
