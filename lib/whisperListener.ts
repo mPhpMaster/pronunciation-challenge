@@ -98,10 +98,13 @@ export class WhisperListener {
   private push(input: Float32Array) {
     if (!this.active) return;
     // linear-interpolation resample to 16 kHz
-    const outLen = Math.floor((input.length - this.resampleCarry) / this.ratio);
+    // ceil: take every output sample whose position falls inside this block, so the carry
+    // (position of the next sample in the next block) never goes negative. A negative carry
+    // read input[-1] = undefined and turned every frame into NaN, which silenced the VAD.
+    const outLen = Math.ceil((input.length - this.resampleCarry) / this.ratio);
     const out = new Float32Array(Math.max(0, outLen));
     for (let i = 0; i < out.length; i++) {
-      const p = this.resampleCarry + i * this.ratio, i0 = Math.floor(p), f = p - i0;
+      const p = Math.max(0, this.resampleCarry + i * this.ratio), i0 = Math.min(input.length - 1, Math.floor(p)), f = p - i0;
       out[i] = input[i0] * (1 - f) + (input[i0 + 1] ?? input[i0]) * f;
     }
     this.resampleCarry = this.resampleCarry + out.length * this.ratio - input.length;

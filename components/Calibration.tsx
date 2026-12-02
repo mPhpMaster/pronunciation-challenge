@@ -19,6 +19,9 @@ export default function Calibration(props: {
   showCloudToggle: boolean;
   cloud: boolean;
   onCloud: (v: boolean) => void;
+  /** Offered when the mic picks up the voice but the recognizer writes nothing. */
+  onSwitchEngine: () => void;
+  switchLabel: string;
   onStart: () => void;
   onBack: () => void;
 }) {
@@ -67,6 +70,14 @@ export default function Calibration(props: {
   }, [analyser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const heardOk = props.heard.trim().length > 0;
+  // the mic clearly hears the player but no text arrived for a while: this recognizer is not working here
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    setStuck(false);
+    if (!voiceOk || heardOk || step !== 'done') return;
+    const id = setTimeout(() => setStuck(true), 6000);
+    return () => clearTimeout(id);
+  }, [voiceOk, heardOk, step, props.engineLabel]);
   return (
     <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
       <h2 className="title text-4xl">معايرة الميكروفون 🎚️</h2>
@@ -104,6 +115,13 @@ export default function Calibration(props: {
           <input type="checkbox" checked={props.cloud} onChange={(e) => props.onCloud(e.target.checked)} className="accent-yellow-300" />
           إذا لم يُكتب كلامك: جرّب التعرف السحابي بدل التعرف على الجهاز
         </label>
+      )}
+
+      {stuck && (
+        <div className="panel max-w-sm space-y-2 text-sm">
+          <p className="font-bold">المايك يلتقط صوتك لكن هذا المحرك لا يكتب شيئاً على جهازك.</p>
+          <button onClick={props.onSwitchEngine} className="btn-secondary w-full">{props.switchLabel}</button>
+        </div>
       )}
 
       <div className="flex gap-3">

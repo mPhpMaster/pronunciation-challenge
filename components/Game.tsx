@@ -440,6 +440,11 @@ export default function Game() {
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
           showCloudToggle={engine === 'browser'} cloud={cloud}
           onCloud={(v) => { setCloud(v); teardownMic(); void setupMic(deviceId, v, false); }}
+          switchLabel={engine === 'whisper' ? 'جرّب محرك المتصفح' : 'جرّب Whisper AI (يعمل على جهازك)'}
+          onSwitchEngine={() => {
+            teardownMic(); phaseRef.current = 'menu'; setPhase('menu');
+            if (engine === 'whisper') { setSkipPreload(true); setEngine('browser'); } else { setSkipPreload(false); setEngine('whisper'); }
+          }}
           onStart={finishCalibration}
           onBack={() => { teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }}
         />
