@@ -2,7 +2,7 @@
 // Each round shows 8 tiles; after a 4-beat count-in the highlight moves one tile per beat and
 // the player says each word on its beat. 5 rounds per level, then a new family and a faster beat.
 import { normalize, similarity } from './matcher.mjs';
-import { COLORS, FAMILIES, type Card, type Family } from './sets';
+import { FAMILIES, type Card, type Family } from './sets';
 
 export type { Card, Family };
 export type Difficulty = 'easy' | 'medium' | 'hard';
@@ -35,33 +35,6 @@ export function makeFamilyPicker(lang: string) {
     const [fam] = queue.splice(i, 1);
     return shuffle(fam.cards).slice(0, Math.min(n, fam.cards.length));
   };
-}
-
-/**
- * Trick mode ("say what you see, not what you read"): odd levels are colored circles with the wrong
- * color written on them, even levels are the picture families with a wrong word under the picture.
- */
-export function makeTrickPicker(lang: string) {
-  const families = makeFamilyPicker(lang);
-  const colors = COLORS[lang] ?? COLORS['en-US'];
-  return (level: number): Card[] => {
-    if (level % 2 === 0) return families(level);
-    return shuffle(colors).slice(0, Math.min(colors.length, wordsInLevel(level) + 1));
-  };
-}
-
-/**
- * The word written on each tile in trick mode (index into cards). Most tiles lie, more as the levels go up;
- * a lying tile always names another card of the round, so reading it out loud is a mistake.
- */
-export function makeDecoys(seq: number[], nCards: number, level: number): number[] {
-  const p = Math.min(0.9, 0.6 + 0.1 * (level - 1));
-  return seq.map((ci) => {
-    if (nCards < 2 || Math.random() >= p) return ci;
-    let d = Math.floor(Math.random() * (nCards - 1));
-    if (d >= ci) d++;
-    return d;
-  });
 }
 
 /** 8-tile sequence (indices into cards). Early rounds are regular patterns, later ones random. */
