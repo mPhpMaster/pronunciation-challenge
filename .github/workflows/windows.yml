@@ -29,8 +29,16 @@ jobs:
       - name: Get whisper.cpp (Windows build) and models
         shell: pwsh
         run: |
-          gh release download -R ggml-org/whisper.cpp --pattern "whisper-bin-x64.zip" -D wbin
-          Expand-Archive wbin/whisper-bin-x64.zip -DestinationPath wbin/x
+          $tag = gh api repos/ggml-org/whisper.cpp/releases/latest --jq .tag_name
+          $names = gh api repos/ggml-org/whisper.cpp/releases/latest --jq '.assets[].name'
+          "release $tag assets:"; $names
+          # plain CPU build for 64-bit Windows (not the CUDA / BLAS / Vulkan variants)
+          $zip = $names | Where-Object { $_ -match '^whisper-bin-x64\.zip$' } | Select-Object -First 1
+          if (-not $zip) { $zip = $names | Where-Object { $_ -match 'x64' -and $_ -match '\.zip$' -and $_ -notmatch 'cublas|cuda|blas|vulkan|openvino|arm' } | Select-Object -First 1 }
+          if (-not $zip) { throw "no Windows x64 zip in release $tag" }
+          "using $zip"
+          gh release download $tag -R ggml-org/whisper.cpp --pattern $zip -D wbin
+          Expand-Archive "wbin/$zip" -DestinationPath wbin/x
           $server = Get-ChildItem wbin/x -Recurse -Filter whisper-server.exe | Select-Object -First 1
           if (-not $server) { Get-ChildItem wbin/x -Recurse | Select-Object FullName; throw "whisper-server.exe not found" }
           New-Item -ItemType Directory -Force whisper | Out-Null
