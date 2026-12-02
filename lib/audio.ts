@@ -94,15 +94,9 @@ export class BeatEngine {
     }
   }
 
-  private playStep(step: number, t: number) {
-    const inBar = step % 8; // 8 eighth-notes per bar
-    if (inBar === 0 || inBar === 5) this.kick(t);
-    if (inBar === 2 || inBar === 6) this.snare(t);
-    this.hat(t, step % 2 === 0 ? 0.12 : 0.06);
-    if (this.accent && step % 2 === 0) this.block(t);
-    if (this.melody) { const n = LEAD[step % LEAD.length]; if (n) this.whistle(n, t, this.beatSec * 0.45); }
-    if (inBar === 0) this.chord(CHORDS[Math.floor(step / 8) % CHORDS.length], t, this.beatSec * 4);
-  }
+  // No background music (the player asked for silence): the beat is only shown on screen.
+  // The clock still runs so the tiles and metronome lights stay in time.
+  private playStep(_step: number, _t: number) { /* silent */ }
 
   private env(g: GainNode, t: number, peak: number, dur: number) {
     g.gain.setValueAtTime(0.0001, t);
