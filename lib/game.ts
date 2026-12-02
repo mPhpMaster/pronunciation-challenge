@@ -54,6 +54,11 @@ export function makeRound(nCards: number, round: number): number[] {
   return seq;
 }
 
+/** Arabic letters that dialects pronounce alike, folded to one letter (input must be normalized). */
+export function foldArabic(s: string): string {
+  return s.replace(/[قكجغگ]/g, 'ك').replace(/[ثتس]/g, 'س').replace(/[ذدزظض]/g, 'ز');
+}
+
 /** Which card (index) does a recognised token name? -1 = none. Rhymes must not be confused, so matching is strict. */
 export function classify(token: string, cards: Card[], lang: string): number {
   const t = normalize(token, lang);
@@ -61,6 +66,13 @@ export function classify(token: string, cards: Card[], lang: string): number {
   for (let i = 0; i < cards.length; i++) {
     const names = [cards[i].word, ...cards[i].variants].map((x) => normalize(x, lang));
     if (names.includes(t)) return i;
+  }
+  // Gulf and other dialects say ق as g (written ك, ج or گ by the recognizer: قمر -> كمر), ث as t/s, ذ/ظ as d/z.
+  // Accept such a spelling only when it points to exactly one card, so قلب/كلب stay apart.
+  if (lang.startsWith('ar')) {
+    const f = foldArabic(t);
+    const m = cards.map((c, i) => ([c.word, ...c.variants].some((x) => foldArabic(normalize(x, lang)) === f) ? i : -1)).filter((i) => i >= 0);
+    if (m.length === 1) return m[0];
   }
   // tolerant match only for longer words, and only when one card clearly wins
   if (t.length < 5) return -1;
