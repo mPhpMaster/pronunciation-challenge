@@ -13,6 +13,8 @@ function getRecognitionCtor(): any {
 }
 
 export function isSpeechSupported() { return !!getRecognitionCtor(); }
+/** start(track) arrived in Chrome together with the on-device API, so that API marks support for it. */
+export function canListenToTrack() { const C = getRecognitionCtor(); return typeof C?.available === 'function' && !/Android/i.test(navigator.userAgent); }
 
 /** Chrome on-device recognition API present? (skipped under automation: headless Chrome crashes on it) */
 function hasOnDeviceApi(Ctor: any) { return typeof Ctor?.available === 'function' && !navigator.webdriver; }
@@ -44,6 +46,8 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
   const restartsRef = useRef<number[]>([]);
   /** performance.now() of the last speech activity (sound start / any result) */
   const lastActivityRef = useRef(0);
+  /** When set, the recognizer listens to this track (our boosted mic) instead of opening the default mic itself. */
+  const trackRef = useRef<MediaStreamTrack | null>(null);
   const [status, setStatus] = useState<SpeechStatus>('idle');
   const [heard, setHeard] = useState('');
   const [soundLevel, setSoundLevel] = useState(0); // fallback activity meter (0..1)
@@ -52,7 +56,14 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
   handlerRef.current = onTranscript;
 
   const startEngine = useCallback(() => {
-    try { recRef.current?.start(); } catch { /* already started */ }
+    const rec = recRef.current, track = trackRef.current;
+    if (!rec) return;
+    try {
+      if (track && track.readyState === 'live') rec.start(track); else rec.start();
+    } catch (e: any) {
+      // browsers without start(track) throw a TypeError: fall back to their own mic capture
+      if (track && e?.name === 'TypeError') { trackRef.current = null; try { rec.start(); } catch { /* already started */ } }
+    }
   }, []);
 
   const begin = useCallback((Ctor: any, lang: string, onDevice: boolean) => {
@@ -121,7 +132,8 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     startEngine();
   }, [startEngine]);
 
-  const start = useCallback((lang: string, forceCloud = false) => {
+  const start = useCallback((lang: string, forceCloud = false, track: MediaStreamTrack | null = null) => {
+    trackRef.current = track;
     const Ctor = getRecognitionCtor();
     if (!Ctor) { setStatus('error'); return; }
     recRef.current?.abort?.();
@@ -142,7 +154,7 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
   }, [begin]);
 
   const stop = useCallback(() => {
-    activeRef.current = false;
+    activeRef.current = false; trackRef.current = null;
     try { recRef.current?.stop(); } catch { /* noop */ }
     setStatus('idle');
   }, []);

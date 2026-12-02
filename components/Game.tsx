@@ -6,7 +6,7 @@ import {
   type Card, type Difficulty,
 } from '../lib/game';
 import { LANGS } from '../lib/sets';
-import { isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
+import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
 import { loadCalib, rmsOf, saveCalib } from '../lib/calibration';
@@ -59,6 +59,7 @@ export default function Game() {
   const [skipPreload, setSkipPreload] = useState(false);
   const [debugText, setDebugText] = useState('');
   const [calibThr, setCalibThr] = useState(0.01);
+  const [micGain, setMicGain] = useState(1);
   const [deviceId, setDeviceId] = useState('');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cloud, setCloud] = useState(false);
@@ -80,6 +81,8 @@ export default function Game() {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const pulseRef = useRef<HTMLDivElement>(null);
   const calibRef = useRef(0.01);
+  const gainRef = useRef(1);
+  const boostRef = useRef<GainNode | null>(null);
   const langRef = useRef(L.lang); langRef.current = L.lang;
   const diffRef = useRef(diff); diffRef.current = diff;
   const engineKindRef = useRef(engine); engineKindRef.current = engine;
@@ -107,7 +110,7 @@ export default function Game() {
     if (gpu?.requestAdapter) Promise.race([gpu.requestAdapter(), new Promise((r) => setTimeout(() => r(null), 1500))]).then((a) => finish(!!a), () => finish(false));
     else finish(false);
     const c = loadCalib();
-    if (c) { setCalibThr(c.threshold); setDeviceId(c.deviceId || ''); setCloud(!!c.cloud); }
+    if (c) { setCalibThr(c.threshold); setMicGain(c.gain); setDeviceId(c.deviceId || ''); setCloud(!!c.cloud); }
     setBest(Number(localStorage.getItem('pc_best2') || 0));
   }, []);
 
@@ -121,7 +124,12 @@ export default function Game() {
 
   // Whisper model preload when it is the chosen engine.
   useEffect(() => { if (env?.ok && engine === 'whisper') model.load(); }, [env, engine, model.load]);
-  useEffect(() => { calibRef.current = calibThr; if (listenerRef.current) listenerRef.current.threshold = calibThr; }, [calibThr]);
+  // The recognizers listen to the boosted mic, so the Whisper voice threshold is scaled by the same gain.
+  useEffect(() => {
+    calibRef.current = calibThr; gainRef.current = micGain;
+    if (boostRef.current) boostRef.current.gain.value = micGain;
+    if (listenerRef.current) listenerRef.current.threshold = Math.min(0.06, calibThr * micGain);
+  }, [calibThr, micGain]);
 
   // ---- transcript handling ----
   const applyTranscript = useCallback((text: string, isFinal: boolean) => {
@@ -167,7 +175,7 @@ export default function Game() {
     speech.stop();
     listenerRef.current?.stop(); listenerRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null;
-    setAnalyser(null); analyserRef.current = null;
+    setAnalyser(null); analyserRef.current = null; boostRef.current = null;
   }, [speech]);
 
   const endGame = useCallback(() => {
@@ -259,7 +267,9 @@ export default function Game() {
     if (!engineRef.current) engineRef.current = new BeatEngine();
     const eng = engineRef.current;
     void eng.resume();
-    if (engine === 'browser') speech.start(L.lang, useCloud); // must start inside the tap (iOS)
+    // Chrome can recognize from a track we provide: wait for the mic so it gets the boosted signal.
+    const viaTrack = engine === 'browser' && canListenToTrack();
+    if (engine === 'browser' && !viaTrack) speech.start(L.lang, useCloud); // must start inside the tap (iOS)
     const android = /Android/i.test(navigator.userAgent); // second capture conflicts with the recognizer there
     if (engine === 'whisper' || !android) {
       try {
@@ -270,13 +280,21 @@ export default function Game() {
         streamRef.current = stream;
         const src = eng.ctx.createMediaStreamSource(stream);
         const an = eng.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an); setAnalyser(an); analyserRef.current = an;
+        // quiet mics: boost the voice (gain from calibration) and tame peaks before recognition
+        const boost = eng.ctx.createGain(); boost.gain.value = gainRef.current; boostRef.current = boost;
+        const comp = eng.ctx.createDynamicsCompressor();
+        comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
+        const out = eng.ctx.createMediaStreamDestination();
+        src.connect(boost); boost.connect(comp); comp.connect(out);
+        if (viaTrack) speech.start(L.lang, useCloud, out.stream.getAudioTracks()[0]);
         navigator.mediaDevices.enumerateDevices().then((ds) => setDevices(ds.filter((d) => d.kind === 'audioinput' && d.deviceId))).catch(() => {});
         if (engine === 'whisper' && model.worker.current) {
-          const l = new WhisperListener(eng.ctx, stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
-          l.threshold = calibRef.current; l.partials = false; l.manual = manual;
+          const l = new WhisperListener(eng.ctx, out.stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
+          l.threshold = Math.min(0.06, calibRef.current * gainRef.current); l.partials = false; l.manual = manual;
           await l.start(); listenerRef.current = l;
         }
       } catch {
+        if (viaTrack) speech.start(L.lang, useCloud); // no mic stream of our own: let the browser capture
         if (engine === 'whisper') { setMicErr('لم نتمكن من الوصول للميكروفون. اسمح للمتصفح باستخدامه ثم أعد المحاولة.'); return false; }
       }
     }
@@ -311,7 +329,7 @@ export default function Game() {
   }, [openCalibration, teardownMic, setupMic, beginGame, deviceId, cloud]);
 
   const finishCalibration = useCallback(() => {
-    saveCalib({ threshold: calibRef.current, deviceId, cloud });
+    saveCalib({ threshold: calibRef.current, gain: gainRef.current, deviceId, cloud });
     setCalibHeard('');
     beginGame(); // mic and recognizer are already running
   }, [beginGame, deviceId, cloud]);
@@ -431,11 +449,11 @@ export default function Game() {
       {/* ---------- MIC CALIBRATION ---------- */}
       {phase === 'calibrate' && (
         <Calibration
-          analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} heard={calibHeard}
+          analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard}
           sayWord={isEnglish ? 'cat, hat, bat' : 'قلب، كلب'}
           engineLabel={engine === 'whisper'
             ? `المحرك: Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}`
-            : `المحرك: محرك المتصفح${speech.local ? ' · على الجهاز ⚡' : ' · سحابي'} (يستخدم الميكروفون الافتراضي في النظام)`}
+            : `المحرك: محرك المتصفح${speech.local ? ' · على الجهاز ⚡' : ' · سحابي'} `}
           devices={devices} deviceId={deviceId}
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
           showCloudToggle={engine === 'browser'} cloud={cloud}

@@ -2,7 +2,7 @@
 // Mic calibration: measure room noise, then the player's voice, and set the speech threshold.
 // Also lets the player pick the input device and confirms the recognizer actually hears them.
 import { useEffect, useRef, useState } from 'react';
-import { clampThreshold, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
+import { clampThreshold, gainFrom, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
 
 type Step = 'silence' | 'speak' | 'done';
 
@@ -10,6 +10,9 @@ export default function Calibration(props: {
   analyser: AnalyserNode | null;
   threshold: number;
   onThreshold: (t: number) => void;
+  /** Mic boost measured from the player's voice (1 = none). */
+  onGain: (g: number) => void;
+  gain: number;
   heard: string;
   sayWord: string;
   engineLabel: string;
@@ -60,6 +63,7 @@ export default function Calibration(props: {
         if (now - speakStart > 4000) {
           const noise = noiseN ? noiseSum / noiseN : 0.005;
           onThreshold(thresholdFrom(noise, peak));
+          props.onGain(gainFrom(noise, peak));
           phase = 'done'; setStep('done');
         }
       }
@@ -103,6 +107,7 @@ export default function Calibration(props: {
         <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? '✓ المايك يلتقط صوتك' : '… بانتظار صوتك'}</div>
         <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ سمعنا: {props.heard}</> : '… لم يُكتب شيء بعد'}</div>
       </div>
+      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">صوت المايك عندك ضعيف، فرفعناه تلقائياً ×{props.gain.toFixed(0)} 🔊</p>}
       <p className="text-xs text-white/80">{props.engineLabel}</p>
 
       {props.devices.length > 1 && (

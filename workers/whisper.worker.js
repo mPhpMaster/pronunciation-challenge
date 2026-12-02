@@ -64,7 +64,7 @@ self.onmessage = async ({ data }) => {
     busy = true;
     const t0 = performance.now();
     try {
-      const opts = { max_new_tokens: 48, return_timestamps: false };
+      const opts = { max_new_tokens: 28, return_timestamps: false };
       if (data.language) Object.assign(opts, { language: data.language, task: 'transcribe' });
       const out = await p.asr(data.audio, opts);
       const text = ((Array.isArray(out) ? out[0]?.text : out?.text) || '').replace(/\[[^\]]*\]|\([^)]*\)/g, '').trim();
