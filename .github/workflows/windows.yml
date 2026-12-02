@@ -29,8 +29,11 @@ jobs:
       - name: Get whisper.cpp (Windows build) and models
         shell: pwsh
         run: |
-          $tag = gh api repos/ggml-org/whisper.cpp/releases/latest --jq .tag_name
-          $names = gh api repos/ggml-org/whisper.cpp/releases/latest --jq '.assets[].name'
+          # newest release that actually ships Windows binaries (some releases have none)
+          $rels = gh api "repos/ggml-org/whisper.cpp/releases?per_page=15" | ConvertFrom-Json
+          $rel = $rels | Where-Object { $_.assets.name -match 'x64.*\.zip$' } | Select-Object -First 1
+          if (-not $rel) { $rels | ForEach-Object { "$($_.tag_name): $($_.assets.name -join ', ')" }; throw "no release with Windows binaries" }
+          $tag = $rel.tag_name; $names = $rel.assets.name
           "release $tag assets:"; $names
           # plain CPU build for 64-bit Windows (not the CUDA / BLAS / Vulkan variants)
           $zip = $names | Where-Object { $_ -match '^whisper-bin-x64\.zip$' } | Select-Object -First 1
