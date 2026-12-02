@@ -30,7 +30,7 @@ type Handler = (e: MessageEvent) => void;
 
 export class DesktopWhisperWorker {
   private handlers = new Set<Handler>();
-  /** whisper language code: 'en', 'ar' or 'ko' */
+  /** whisper language code: 'en' or 'ar' */
   lang = 'en';
   /** The round's words, given to Whisper as context so it expects them (e.g. "cat, hat."). */
   prompt = '';

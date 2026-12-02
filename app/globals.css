@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 html, body { background: #7c3aed; color: #fff; }
-body { font-family: var(--font-baloo), var(--font-cairo), 'Jua', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+body { font-family: var(--font-baloo), var(--font-cairo), system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 .emoji { font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; font-weight: 400; }
 
 /* sticker-style look: bright gradient, thick black outlines, hard shadows */

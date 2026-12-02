@@ -13,8 +13,9 @@ const WHISPER = path.join(ROOT, 'whisper');
 // whisper.cpp built with Vulkan: runs on the graphics card (about 5x faster than the CPU).
 // If it cannot start or crashes on this PC, the CPU build in WHISPER is used instead.
 const WHISPER_GPU = path.join(ROOT, 'whisper-gpu');
+// English has its own smaller-vocabulary model; Arabic and Korean use the multilingual one
 const MODELS = { en: 'ggml-base.en-q5_1.bin', ar: 'ggml-base-q5_1.bin', ko: 'ggml-base-q5_1.bin' };
-const normLang = (l) => (l === 'ar' || l === 'ko' ? l : 'en');
+const langOf = (l) => (MODELS[l] ? l : 'en');
 let gpuFailed = false;
 
 // ---- log file (helps when something does not work on a player's PC) ----
@@ -105,17 +106,16 @@ async function warmUp(port) {
 }
 
 function ensureServer(lang) {
-  lang = normLang(lang);
-  const model = path.join(WHISPER, MODELS[lang]);
-  // Arabic and Korean share the multilingual model, so switching between them keeps the server
-  if (server && server.model === model) return server.ready;
+  lang = langOf(lang);
+  if (server && server.lang === lang) return server.ready;
   stopServer();
+  const model = path.join(WHISPER, MODELS[lang]);
   const cpuExe = path.join(WHISPER, EXE);
   if (!fs.existsSync(cpuExe) || !fs.existsSync(model)) {
     log(`missing whisper files: ${cpuExe} ${fs.existsSync(cpuExe)} / ${model} ${fs.existsSync(model)}`);
     return Promise.resolve({ ok: false, error: 'missing-files' });
   }
-  const s = { proc: null, port: 0, lang, model, gpu: false, stopping: false, ready: null };
+  const s = { proc: null, port: 0, lang, gpu: false, stopping: false, ready: null };
   server = s;
   s.ready = (async () => {
     if (!gpuFailed && fs.existsSync(path.join(WHISPER_GPU, EXE))) {
@@ -131,7 +131,7 @@ function ensureServer(lang) {
 }
 
 async function transcribe(wav, opts, retried = false) {
-  const lang = normLang(opts?.lang);
+  const lang = langOf(opts?.lang);
   const st = await ensureServer(lang);
   if (!st.ok || !server) return { text: '', ms: 0, error: st.error || 'no-server' };
   const s = server;

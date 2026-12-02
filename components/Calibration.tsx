@@ -1,26 +1,20 @@
 'use client';
-// Mic calibration: measure room noise, then the player's voice, and set the speech threshold.
-// Also lets the player pick the input device and confirms the recognizer actually hears them.
+// Mic test: measure room noise, then the player's voice, and set the speech threshold.
+// The player says the picture words shown; each word the recognizer hears turns green.
+// Also lets the player pick the input device.
 import { useEffect, useRef, useState } from 'react';
 import { clampThreshold, gainFrom, meterPos, rmsOf, thresholdFrom } from '../lib/calibration';
+import { cardsHeard, type Card } from '../lib/game';
 import type { Strings } from '../lib/i18n';
-import { normalize, similarity } from '../lib/matcher.mjs';
-
-const SPEAK_MS = 6000;
-
-/** Which of the test words appear in what the recognizer wrote. */
-export function wordsHeard(text: string, words: string[], lang: string): boolean[] {
-  if (lang.startsWith('ko')) {
-    const all = normalize(text, lang);
-    return words.map((w) => { const n = normalize(w, lang); return !!n && all.includes(n); });
-  }
-  const toks = text.split(/[\s,.!?،؟;:|]+/).map((x) => normalize(x, lang)).filter(Boolean);
-  return words.map((w) => { const n = normalize(w, lang); return toks.some((x) => x === n || (n.length > 3 && similarity(x, n) >= 0.8)); });
-}
 
 type Step = 'silence' | 'speak' | 'done';
 
 export default function Calibration(props: {
+  t: Strings;
+  lang: string;
+  /** Words the player is asked to say. */
+  words: Card[];
+  onOtherWords: () => void;
   analyser: AnalyserNode | null;
   threshold: number;
   onThreshold: (t: number) => void;
@@ -28,10 +22,6 @@ export default function Calibration(props: {
   onGain: (g: number) => void;
   gain: number;
   heard: string;
-  /** Words the player is asked to say; each lights up when the recognizer writes it. */
-  words: string[];
-  lang: string;
-  t: Strings;
   engineLabel: string;
   devices: MediaDeviceInfo[];
   deviceId: string;
@@ -45,7 +35,7 @@ export default function Calibration(props: {
   onStart: () => void;
   onBack: () => void;
 }) {
-  const { analyser, threshold, onThreshold, t, words, lang } = props;
+  const { analyser, threshold, onThreshold, t, words } = props;
   const [step, setStep] = useState<Step>('silence');
   const [secs, setSecs] = useState(2);
   const meterRef = useRef<HTMLDivElement>(null);
@@ -76,8 +66,8 @@ export default function Calibration(props: {
         if (now - t0 > 2000) { phase = 'speak'; speakStart = now; setStep('speak'); }
       } else if (phase === 'speak') {
         peak = Math.max(peak, rms);
-        setSecs(Math.max(0, Math.ceil((SPEAK_MS - (now - speakStart)) / 1000)));
-        if (now - speakStart > SPEAK_MS) {
+        setSecs(Math.max(0, Math.ceil((4000 - (now - speakStart)) / 1000)));
+        if (now - speakStart > 4000) {
           const noise = noiseN ? noiseSum / noiseN : 0.005;
           onThreshold(thresholdFrom(noise, peak));
           props.onGain(gainFrom(noise, peak));
@@ -90,19 +80,17 @@ export default function Calibration(props: {
     return () => cancelAnimationFrame(raf);
   }, [analyser]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // remember every word heard so far (the recognizer text is replaced as you speak)
-  const [got, setGot] = useState<boolean[]>(() => words.map(() => false));
-  const [lastHeard, setLastHeard] = useState('');
-  useEffect(() => { setGot(words.map(() => false)); }, [words.join('|'), lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  // which of the asked words the recognizer has written so far
+  const [got, setGot] = useState<boolean[]>([]);
+  useEffect(() => { setGot(words.map(() => false)); }, [words]);
   useEffect(() => {
-    const h = props.heard.trim();
-    if (!h) return;
-    setLastHeard(h);
-    const now = wordsHeard(h, words, lang);
-    setGot((g) => g.map((v, i) => v || now[i]));
-  }, [props.heard]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!props.heard) return;
+    const found = cardsHeard(props.heard, words, props.lang);
+    if (found.length) setGot((g) => words.map((_, i) => !!g[i] || found.includes(i)));
+  }, [props.heard, words, props.lang]);
   const allGot = got.length > 0 && got.every(Boolean);
-  const heardOk = lastHeard.length > 0;
+
+  const heardOk = props.heard.trim().length > 0;
   // the mic clearly hears the player but no text arrived for a while: this recognizer is not working here
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
@@ -113,19 +101,24 @@ export default function Calibration(props: {
   }, [voiceOk, heardOk, step, props.engineLabel]);
   return (
     <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
-      <h2 className="title text-4xl">{t.calibTitle}</h2>
+      <h2 className="title text-4xl">{t.calTitle}</h2>
       <p className="text-white font-bold max-w-sm min-h-[3rem]">
-        {step === 'silence' && t.calibSilence(secs)}
-        {step === 'speak' && t.calibSpeak(secs)}
-        {step === 'done' && (allGot ? t.calibAllHeard : t.calibDone)}
+        {step === 'silence' && t.calSilence(secs)}
+        {step === 'speak' && t.calSpeak(secs)}
+        {step === 'done' && (allGot ? t.calAllHeard : t.calDone)}
       </p>
+
       {step !== 'silence' && (
-        <div className="flex flex-wrap justify-center gap-2 max-w-md" data-testid="calib-words">
-          {words.map((w, i) => (
-            <span key={w} dir="auto" className={`rounded-2xl border-4 border-black px-4 py-2 text-3xl font-black transition-colors ${got[i] ? 'bg-emerald-300 text-black' : 'bg-white text-black'}`}>
-              {got[i] ? '✓ ' : ''}{w}
-            </span>
-          ))}
+        <div className="space-y-2">
+          <div className="flex justify-center gap-2" dir={t.dir} data-testid="calib-words">
+            {words.map((w, i) => (
+              <div key={w.word} data-word={w.word} className={`tile w-20 h-20 sm:w-24 sm:h-24 ${got[i] ? 'tile-hit' : ''}`}>
+                <span className="emoji text-3xl sm:text-4xl leading-none">{w.emoji}</span>
+                <span className="mt-1 text-sm sm:text-base font-black" dir="auto">{w.word}</span>
+              </div>
+            ))}
+          </div>
+          <button onClick={props.onOtherWords} className="text-sm text-white font-bold underline">{t.calOther}</button>
         </div>
       )}
 
@@ -143,9 +136,9 @@ export default function Calibration(props: {
 
       <div className="w-full max-w-sm grid grid-cols-2 gap-2 text-sm">
         <div className={`rounded-xl px-3 py-2 ${voiceOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`}>{voiceOk ? t.micHears : t.waitingVoice}</div>
-        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>{t.heardPrefix} {lastHeard}</> : t.nothingYet}</div>
+        <div className={`rounded-xl px-3 py-2 ${heardOk ? 'bg-emerald-300 text-black font-bold' : 'bg-black/30 text-white/80'}`} dir="auto">{heardOk ? <>✓ {t.heard} {props.heard}</> : t.nothingYet}</div>
       </div>
-      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">{t.boosted(props.gain.toFixed(0))}</p>}
+      {step === 'done' && props.gain > 1.5 && <p className="text-xs text-yellow-200 font-bold">{t.gainBoost(props.gain.toFixed(0))}</p>}
       <p className="text-xs text-white/80">{props.engineLabel}</p>
 
       {props.devices.length > 1 && (
