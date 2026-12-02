@@ -4,5 +4,6 @@ out
 public/ort
 *.tsbuildinfo
 whisper/
+whisper-gpu/
 dist-electron/
 *.whl

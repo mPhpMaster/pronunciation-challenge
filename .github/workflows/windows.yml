@@ -54,6 +54,35 @@ jobs:
           curl.exe -sSL -o whisper/ggml-base.en-q5_1.bin "$base/ggml-base.en-q5_1.bin"
           curl.exe -sSL -o whisper/ggml-base-q5_1.bin "$base/ggml-base-q5_1.bin"
           Get-ChildItem whisper | Select-Object Name, Length
+          "WHISPER_TAG=$tag" >> $env:GITHUB_ENV
+
+      # whisper.cpp does not ship a Vulkan build for Windows, so build one from the same release.
+      # Vulkan runs Whisper on the graphics card (NVIDIA, AMD or Intel): about 5x faster than the CPU.
+      # The app falls back to the CPU build in whisper/ when this one cannot run.
+      - name: Install Vulkan SDK
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: latest
+          install_runtime: true
+          cache: true
+          stripdown: true
+
+      - name: Build whisper.cpp with Vulkan (graphics card)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:WHISPER_TAG https://github.com/ggml-org/whisper.cpp wsrc
+          cmake -S wsrc -B wsrc/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON `
+            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF `
+            -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          if ($LASTEXITCODE) { throw "cmake configure failed" }
+          cmake --build wsrc/build --config Release --target whisper-server -j 4
+          if ($LASTEXITCODE) { throw "cmake build failed" }
+          $srv = Get-ChildItem wsrc/build -Recurse -Filter whisper-server.exe | Select-Object -First 1
+          if (-not $srv) { throw "whisper-server.exe was not built" }
+          New-Item -ItemType Directory -Force whisper-gpu | Out-Null
+          Copy-Item "$($srv.DirectoryName)\*.exe", "$($srv.DirectoryName)\*.dll" whisper-gpu
+          Get-ChildItem whisper-gpu | Select-Object Name, Length
+          if (-not (Test-Path whisper-gpu/ggml-vulkan.dll)) { throw "ggml-vulkan.dll missing" }
 
       - name: Smoke test speech recognition on Windows
         shell: pwsh
@@ -65,18 +94,23 @@ jobs:
           $tts.SetOutputToWaveFile("$PWD\test.wav", $fmt)
           $tts.Speak("cat. hat. bat. cat. hat. hat. bat. cat.")
           $tts.Dispose()
-          $p = Start-Process -FilePath whisper\whisper-server.exe -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en" -PassThru -NoNewWindow
-          $up = $false
-          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
-          if (-not $up) { throw "whisper-server did not start" }
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $plain = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0
-          "plain:  $plain  ($($sw.ElapsedMilliseconds) ms)"
-          $sw.Restart()
-          $prompted = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0 -F language=en -F "prompt=cat, hat, bat, rat."
-          "prompt: $prompted  ($($sw.ElapsedMilliseconds) ms)"
-          Stop-Process $p.Id
-          if ($prompted -notmatch '"text"') { throw "no transcription returned" }
+          # the runner has no graphics card, so the Vulkan build must also work on the CPU alone
+          foreach ($dir in 'whisper', 'whisper-gpu') {
+            "== $dir"
+            $p = Start-Process -FilePath "$dir\whisper-server.exe" -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en" -PassThru -NoNewWindow
+            $up = $false
+            for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
+            if (-not $up) { throw "$dir whisper-server did not start" }
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $plain = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0
+            "plain:  $plain  ($($sw.ElapsedMilliseconds) ms)"
+            $sw.Restart()
+            $prompted = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0 -F language=en -F "prompt=cat, hat, bat, rat."
+            "prompt: $prompted  ($($sw.ElapsedMilliseconds) ms)"
+            Stop-Process $p.Id
+            Start-Sleep 1
+            if ($prompted -notmatch '"text"') { throw "$dir returned no transcription" }
+          }
 
       - name: Package installer
         shell: bash
@@ -89,6 +123,7 @@ jobs:
           path: dist-electron/*.exe
 
       - name: Publish GitHub release for this version (once per version)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           tag="v$(node -p "require('./package.json').version")"

@@ -10,7 +10,11 @@ const { pathToFileURL } = require('url');
 const ROOT = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
 const WEB = path.join(ROOT, 'out');
 const WHISPER = path.join(ROOT, 'whisper');
+// whisper.cpp built with Vulkan: runs on the graphics card (about 5x faster than the CPU).
+// If it cannot start or crashes on this PC, the CPU build in WHISPER is used instead.
+const WHISPER_GPU = path.join(ROOT, 'whisper-gpu');
 const MODELS = { en: 'ggml-base.en-q5_1.bin', ar: 'ggml-base-q5_1.bin' };
+let gpuFailed = false;
 
 // ---- log file (helps when something does not work on a player's PC) ----
 let logFile = null;
@@ -21,7 +25,8 @@ function log(line) {
 }
 
 // ---- whisper.cpp server ----
-let server = null; // { proc, port, lang, ready: Promise }
+let server = null; // { proc, port, lang, gpu, stopping, ready: Promise<{ ok, error? }> }
+const EXE = process.platform === 'win32' ? 'whisper-server.exe' : 'whisper-server';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -31,12 +36,14 @@ function freePort() {
   });
 }
 
-function waitUp(port, ms) {
+/** true once the server answers; false if it exits first or does not answer within ms */
+function waitUp(port, ms, exited) {
   const until = Date.now() + ms;
   return new Promise((resolve) => {
     const tryOnce = () => {
+      if (exited()) return resolve(false);
       const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: 1000 }, (res) => { res.resume(); resolve(true); });
-      req.on('error', () => (Date.now() > until ? resolve(false) : setTimeout(tryOnce, 250)));
+      req.on('error', () => (Date.now() > until || exited() ? resolve(false) : setTimeout(tryOnce, 250)));
       req.on('timeout', () => req.destroy());
     };
     tryOnce();
@@ -44,38 +51,66 @@ function waitUp(port, ms) {
 }
 
 function stopServer() {
-  if (server?.proc && !server.proc.killed) { try { server.proc.kill(); } catch { /* ignore */ } }
+  const s = server;
   server = null;
+  if (s) s.stopping = true;
+  if (s?.proc && !s.proc.killed) { try { s.proc.kill(); } catch { /* ignore */ } }
 }
 
-async function ensureServer(lang) {
+/** Start one whisper-server (GPU or CPU build) for `s`; resolves to whether it came up. */
+async function startOne(s, dir, gpu, model) {
+  const port = await freePort();
+  const threads = gpu ? 4 : Math.max(2, Math.min(8, require('os').cpus().length - 1));
+  const args = ['-m', model, '--host', '127.0.0.1', '--port', String(port), '-t', String(threads), '-l', s.lang];
+  log(`starting whisper-server (${gpu ? 'gpu' : 'cpu'}) ${args.join(' ')}`);
+  let exited = false;
+  const proc = spawn(path.join(dir, EXE), args, { cwd: dir, windowsHide: true });
+  proc.stdout.on('data', (d) => log('whisper: ' + String(d).trim().slice(0, 300)));
+  proc.stderr.on('data', (d) => log('whisper: ' + String(d).trim().slice(0, 300)));
+  proc.on('error', (e) => { exited = true; log('whisper-server failed to start ' + e); });
+  proc.on('exit', (code) => {
+    exited = true;
+    log(`whisper-server (${gpu ? 'gpu' : 'cpu'}) exited ${code}`);
+    // a crash of the GPU build (driver problem, no Vulkan): use the CPU build from now on
+    if (gpu && !s.stopping) { gpuFailed = true; log('GPU recognizer stopped working: switching to the CPU one'); }
+    if (s.proc === proc && server === s) server = null;
+  });
+  s.proc = proc; s.port = port; s.gpu = gpu;
+  const up = await waitUp(port, 60000, () => exited || s.stopping);
+  if (!up && !exited) { try { proc.kill(); } catch { /* ignore */ } }
+  return up;
+}
+
+function ensureServer(lang) {
   lang = lang === 'ar' ? 'ar' : 'en';
   if (server && server.lang === lang) return server.ready;
   stopServer();
-  const exe = path.join(WHISPER, process.platform === 'win32' ? 'whisper-server.exe' : 'whisper-server');
   const model = path.join(WHISPER, MODELS[lang]);
-  if (!fs.existsSync(exe) || !fs.existsSync(model)) {
-    log(`missing whisper files: ${exe} ${fs.existsSync(exe)} / ${model} ${fs.existsSync(model)}`);
-    return { ok: false, error: 'missing-files' };
+  const cpuExe = path.join(WHISPER, EXE);
+  if (!fs.existsSync(cpuExe) || !fs.existsSync(model)) {
+    log(`missing whisper files: ${cpuExe} ${fs.existsSync(cpuExe)} / ${model} ${fs.existsSync(model)}`);
+    return Promise.resolve({ ok: false, error: 'missing-files' });
   }
-  const port = await freePort();
-  const threads = Math.max(2, Math.min(8, require('os').cpus().length - 1));
-  const args = ['-m', model, '--host', '127.0.0.1', '--port', String(port), '-t', String(threads), '-l', lang];
-  log(`starting whisper-server ${args.join(' ')}`);
-  const proc = spawn(exe, args, { cwd: WHISPER, windowsHide: true });
-  proc.stdout.on('data', (d) => log('whisper: ' + String(d).trim().slice(0, 300)));
-  proc.stderr.on('data', (d) => log('whisper: ' + String(d).trim().slice(0, 300)));
-  proc.on('exit', (code) => { log(`whisper-server exited ${code}`); if (server?.proc === proc) server = null; });
-  const s = { proc, port, lang, ready: null };
-  s.ready = waitUp(port, 60000).then((up) => (up ? { ok: true } : { ok: false, error: 'server-did-not-start' }));
+  const s = { proc: null, port: 0, lang, gpu: false, stopping: false, ready: null };
   server = s;
+  s.ready = (async () => {
+    if (!gpuFailed && fs.existsSync(path.join(WHISPER_GPU, EXE))) {
+      if (await startOne(s, WHISPER_GPU, true, model)) return { ok: true };
+      if (s.stopping) return { ok: false, error: 'stopped' };
+      gpuFailed = true;
+      log('GPU recognizer did not start: using the CPU one');
+    }
+    if (await startOne(s, WHISPER, false, model)) return { ok: true };
+    return { ok: false, error: 'server-did-not-start' };
+  })();
   return s.ready;
 }
 
-async function transcribe(wav, opts) {
+async function transcribe(wav, opts, retried = false) {
   const lang = opts?.lang === 'ar' ? 'ar' : 'en';
   const st = await ensureServer(lang);
-  if (!st.ok) return { text: '', ms: 0, error: st.error };
+  if (!st.ok || !server) return { text: '', ms: 0, error: st.error || 'no-server' };
+  const s = server;
   const t0 = Date.now();
   const form = new FormData();
   form.append('file', new Blob([Buffer.from(wav)], { type: 'audio/wav' }), 'round.wav');
@@ -84,13 +119,20 @@ async function transcribe(wav, opts) {
   form.append('language', lang);
   if (opts?.prompt) form.append('prompt', opts.prompt);
   try {
-    const res = await fetch(`http://127.0.0.1:${server.port}/inference`, { method: 'POST', body: form });
+    const res = await fetch(`http://127.0.0.1:${s.port}/inference`, { method: 'POST', body: form });
     const body = await res.text();
     let text = '';
     try { text = JSON.parse(body).text || ''; } catch { text = ''; }
     if (!res.ok) return { text: '', ms: Date.now() - t0, error: `http ${res.status} ${body.slice(0, 200)}` };
-    return { text, ms: Date.now() - t0 };
+    return { text, ms: Date.now() - t0, gpu: s.gpu };
   } catch (e) {
+    // the GPU server died while recognizing: try this recording once more on the CPU
+    if (s.gpu && !retried) {
+      gpuFailed = true;
+      log('GPU recognizer failed during a request: retrying on the CPU ' + e);
+      if (server === s) stopServer();
+      return transcribe(wav, opts, true);
+    }
     return { text: '', ms: Date.now() - t0, error: String(e) };
   }
 }

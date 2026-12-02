@@ -4,7 +4,7 @@
 
 interface DesktopApi {
   ensure(lang: string): Promise<{ ok: boolean; error?: string }>;
-  transcribe(wav: ArrayBuffer, opts: { lang: string; prompt: string }): Promise<{ text: string; ms: number; error?: string }>;
+  transcribe(wav: ArrayBuffer, opts: { lang: string; prompt: string }): Promise<{ text: string; ms: number; gpu?: boolean; error?: string }>;
   log(line: string): void;
 }
 
@@ -45,7 +45,7 @@ export class DesktopWhisperWorker {
     DESKTOP.transcribe(wav, { lang: this.lang, prompt: this.prompt })
       .then((r) => {
         const text = (r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-        DESKTOP.log(`transcribe ${Math.round((m.audio.length / 16000) * 10) / 10}s -> "${text}" (${r.ms} ms)${r.error ? ' ERROR ' + r.error : ''}`);
+        DESKTOP.log(`transcribe ${Math.round((m.audio.length / 16000) * 10) / 10}s -> "${text}" (${r.ms} ms${r.gpu ? ' gpu' : ''})${r.error ? ' ERROR ' + r.error : ''}`);
         this.emit({ type: 'result', id: m.id, text, final: m.final, ms: r.ms });
       })
       .catch((e) => { DESKTOP.log('transcribe failed ' + e); this.emit({ type: 'result', id: m.id, text: '', final: m.final }); });
