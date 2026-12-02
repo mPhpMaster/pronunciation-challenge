@@ -10,7 +10,8 @@
     "ort": "node -e \"const fs=require('fs');fs.mkdirSync('public/ort',{recursive:true});for(const f of ['ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm'])fs.copyFileSync('node_modules/@huggingface/transformers/dist/'+f,'public/ort/'+f)\"",
     "predev": "npm run ort",
     "prebuild": "npm run ort",
-    "android": "next build && npx cap sync android"
+    "android": "next build && npx cap sync android",
+    "desktop": "next build && electron ."
   },
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
@@ -28,6 +29,51 @@
     "postcss": "8.5.34",
     "tailwindcss": "3.4.19",
     "typescript": "5.9.3",
-    "@capacitor/cli": "^8.6.3"
+    "@capacitor/cli": "^8.6.3",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.0.0"
+  },
+  "main": "electron/main.js",
+  "build": {
+    "appId": "com.mphpmaster.sayitonbeat",
+    "productName": "Say It On The Beat",
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "out",
+        "to": "out",
+        "filter": [
+          "**/*",
+          "!ort/**"
+        ]
+      },
+      {
+        "from": "whisper",
+        "to": "whisper"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "SayItOnTheBeat-Setup.${ext}",
+      "shortcutName": "قلها على الإيقاع"
+    },
+    "directories": {
+      "output": "dist-electron"
+    }
   }
 }

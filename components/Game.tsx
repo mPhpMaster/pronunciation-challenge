@@ -7,6 +7,7 @@ import {
 } from '../lib/game';
 import { LANGS } from '../lib/sets';
 import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
+import { DESKTOP, DesktopWhisperWorker } from '../lib/desktopWhisper';
 import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
@@ -87,6 +88,9 @@ export default function Game() {
   const langRef = useRef(L.lang); langRef.current = L.lang;
   const diffRef = useRef(diff); diffRef.current = diff;
   const engineKindRef = useRef(engine); engineKindRef.current = engine;
+  /** Windows app: whisper.cpp on this PC (see electron/main.js) */
+  const desktopRef = useRef<DesktopWhisperWorker | null>(null);
+  if (DESKTOP && !desktopRef.current) desktopRef.current = new DesktopWhisperWorker();
   const missedRef = useRef<Card[][]>([]);
   // per-round runtime
   const rt = useRef({
@@ -96,7 +100,7 @@ export default function Game() {
 
   // ---- environment checks (client only) ----
   useEffect(() => {
-    const webSpeech = isSpeechSupported();
+    const webSpeech = !DESKTOP && isSpeechSupported(); // Electron has the API but it never returns text
     const debug = new URLSearchParams(location.search).has('debug');
     let reason: 'inapp' | 'insecure' | 'nospeech' | undefined;
     if (!window.isSecureContext) reason = 'insecure';
@@ -106,6 +110,7 @@ export default function Game() {
       setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
       // The browser recognizer streams words live (best for 8 words on a beat); Whisper is the fallback.
       setEngine(webSpeech ? 'browser' : 'whisper');
+      if (DESKTOP) setSkipPreload(true); // the Windows app has its own Whisper, nothing to download
     };
     const gpu = (navigator as any).gpu;
     if (gpu?.requestAdapter) Promise.race([gpu.requestAdapter(), new Promise((r) => setTimeout(() => r(null), 1500))]).then((a) => finish(!!a), () => finish(false));
@@ -124,7 +129,9 @@ export default function Game() {
   }, [env, L.lang]);
 
   // Whisper model preload when it is the chosen engine.
-  useEffect(() => { if (env?.ok && engine === 'whisper') model.load(); }, [env, engine, model.load]);
+  useEffect(() => { if (env?.ok && engine === 'whisper' && !DESKTOP) model.load(); }, [env, engine, model.load]);
+  // Windows app: start the recognizer for the chosen language while the menu is showing
+  useEffect(() => { if (DESKTOP) void DESKTOP.ensure(isEnglish ? 'en' : 'ar'); }, [isEnglish]);
   // The recognizers listen to the boosted mic, so the Whisper voice threshold is scaled by the same gain.
   useEffect(() => {
     calibRef.current = calibThr; gainRef.current = micGain;
@@ -166,6 +173,8 @@ export default function Game() {
     rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1 };
     setStep('intro'); setCount(INTRO_BEATS); setActive(-1); setHits([]); setVerdict(null); setLiveHeard('');
     speech.nextWord(); listenerRef.current?.nextWord();
+    // tell Whisper which words this round is about, so it does not drift to other words
+    if (desktopRef.current) desktopRef.current.prompt = cards.map((c) => c.word).join(', ') + '.';
     const eng = engineRef.current!;
     eng.accent = false;
     const bpm = bpmFor(diffRef.current, s.level);
@@ -273,6 +282,13 @@ export default function Game() {
     const eng = engineRef.current;
     void eng.resume();
     // Chrome can recognize from a track we provide: wait for the mic so it gets the boosted signal.
+    const dw = desktopRef.current;
+    if (dw) {
+      dw.lang = isEnglish ? 'en' : 'ar';
+      if (!manual) dw.prompt = isEnglish ? 'cat, hat, bat.' : 'قلب، كلب.'; // calibration words
+      const st = await DESKTOP!.ensure(dw.lang);
+      if (!st.ok) { setMicErr('تعذّر تشغيل محرك التعرف على الكلام في البرنامج. أغلق البرنامج وافتحه من جديد.'); DESKTOP!.log('ensure failed ' + st.error); return false; }
+    }
     const viaTrack = engine === 'browser' && canListenToTrack();
     if (engine === 'browser' && !viaTrack) speech.start(L.lang, useCloud); // must start inside the tap (iOS)
     const android = IS_NATIVE || /Android/i.test(navigator.userAgent); // second capture conflicts with the recognizer there
@@ -293,8 +309,9 @@ export default function Game() {
         src.connect(boost); boost.connect(comp); comp.connect(out);
         if (viaTrack) speech.start(L.lang, useCloud, out.stream.getAudioTracks()[0]);
         navigator.mediaDevices.enumerateDevices().then((ds) => setDevices(ds.filter((d) => d.kind === 'audioinput' && d.deviceId))).catch(() => {});
-        if (engine === 'whisper' && model.worker.current) {
-          const l = new WhisperListener(eng.ctx, out.stream, model.worker.current, handleTranscript, whisperCfg.id, whisperCfg.language);
+        const worker = (dw as unknown as Worker | null) ?? model.worker.current;
+        if (engine === 'whisper' && worker) {
+          const l = new WhisperListener(eng.ctx, out.stream, worker, handleTranscript, whisperCfg.id, whisperCfg.language);
           l.threshold = Math.min(0.06, calibRef.current * gainRef.current); l.partials = false; l.manual = manual;
           await l.start(); listenerRef.current = l;
         }
@@ -304,7 +321,7 @@ export default function Game() {
       }
     }
     return true;
-  }, [engine, L.lang, handleTranscript, model.worker, speech, whisperCfg]);
+  }, [engine, L.lang, isEnglish, handleTranscript, model.worker, speech, whisperCfg]);
 
   const beginGame = useCallback(() => {
     const eng = engineRef.current!;
@@ -435,7 +452,7 @@ export default function Game() {
               {DIFFS.map((d) => <button key={d.id} onClick={() => setDiff(d.id)} className={`chip ${d.id === diff ? 'chip-on' : ''}`}>{d.label}</button>)}
             </div>
             <p className="text-xs text-black/60">لازم تنطق {need} من 8 صح وبالترتيب لتعدّي الجولة.</p>
-            {!IS_NATIVE && <>
+            {!IS_NATIVE && !DESKTOP && <>
             <p className="label">محرك التعرف على الصوت</p>
             <div className="grid grid-cols-2 gap-2">
               <button disabled={!env.webSpeech} className={`chip text-sm ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>محرك المتصفح ⚡</button>
@@ -458,14 +475,14 @@ export default function Game() {
         <Calibration
           analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard}
           sayWord={isEnglish ? 'cat, hat, bat' : 'قلب، كلب'}
-          engineLabel={engine === 'whisper'
+          engineLabel={DESKTOP ? 'المحرك: Whisper على الكمبيوتر' : engine === 'whisper'
             ? `المحرك: Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}`
             : `المحرك: محرك المتصفح${speech.local ? ' · على الجهاز ⚡' : ' · سحابي'} `}
           devices={devices} deviceId={deviceId}
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
           showCloudToggle={engine === 'browser'} cloud={cloud}
           onCloud={(v) => { setCloud(v); teardownMic(); void setupMic(deviceId, v, false); }}
-          switchLabel={engine === 'whisper' ? 'جرّب محرك المتصفح' : 'جرّب Whisper AI (يعمل على جهازك)'}
+          switchLabel={DESKTOP ? '' : engine === 'whisper' ? 'جرّب محرك المتصفح' : 'جرّب Whisper AI (يعمل على جهازك)'}
           onSwitchEngine={() => {
             teardownMic(); phaseRef.current = 'menu'; setPhase('menu');
             if (engine === 'whisper') { setSkipPreload(true); setEngine('browser'); } else { setSkipPreload(false); setEngine('whisper'); }
@@ -527,7 +544,7 @@ export default function Game() {
           <footer className="space-y-1">
             <Waveform analyser={analyser} level={micLevel} active={step === 'say'} getLevel={IS_NATIVE ? nativeLevel : undefined} />
             <div className="text-center text-xs text-white/80">
-              🎙️ {engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? `الميكروفون يستمع${speech.local ? ' · على الجهاز ⚡' : ''}` : 'جاري تشغيل الميكروفون…'}
+              🎙️ {DESKTOP ? 'Whisper · على الكمبيوتر' : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? `الميكروفون يستمع${speech.local ? ' · على الجهاز ⚡' : ''}` : 'جاري تشغيل الميكروفون…'}
             </div>
             {env.debug && (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyTranscript(debugText, true); setDebugText(''); }}>

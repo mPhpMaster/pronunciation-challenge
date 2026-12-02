@@ -122,7 +122,7 @@ export default function Calibration(props: {
         </label>
       )}
 
-      {stuck && (
+      {stuck && props.switchLabel && (
         <div className="panel max-w-sm space-y-2 text-sm">
           <p className="font-bold">المايك يلتقط صوتك لكن هذا المحرك لا يكتب شيئاً على جهازك.</p>
           <button onClick={props.onSwitchEngine} className="btn-secondary w-full">{props.switchLabel}</button>

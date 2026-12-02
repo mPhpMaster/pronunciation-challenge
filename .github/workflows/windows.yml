@@ -1,0 +1,74 @@
+name: Windows app
+
+on:
+  push:
+    branches: [windows-app]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        shell: bash
+        run: |
+          npm install --ignore-scripts
+          node node_modules/electron/install.js
+
+      - name: Build web game
+        shell: bash
+        run: npx next build
+
+      - name: Get whisper.cpp (Windows build) and models
+        shell: pwsh
+        run: |
+          gh release download -R ggml-org/whisper.cpp --pattern "whisper-bin-x64.zip" -D wbin
+          Expand-Archive wbin/whisper-bin-x64.zip -DestinationPath wbin/x
+          $server = Get-ChildItem wbin/x -Recurse -Filter whisper-server.exe | Select-Object -First 1
+          if (-not $server) { Get-ChildItem wbin/x -Recurse | Select-Object FullName; throw "whisper-server.exe not found" }
+          New-Item -ItemType Directory -Force whisper | Out-Null
+          Copy-Item "$($server.DirectoryName)\*" whisper -Recurse
+          $base = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+          curl.exe -sSL -o whisper/ggml-base.en-q5_1.bin "$base/ggml-base.en-q5_1.bin"
+          curl.exe -sSL -o whisper/ggml-base-q5_1.bin "$base/ggml-base-q5_1.bin"
+          Get-ChildItem whisper | Select-Object Name, Length
+
+      - name: Smoke test speech recognition on Windows
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $tts.Rate = -2
+          $tts.SetOutputToWaveFile("$PWD\test.wav", $fmt)
+          $tts.Speak("cat. hat. bat. cat. hat. hat. bat. cat.")
+          $tts.Dispose()
+          $p = Start-Process -FilePath whisper\whisper-server.exe -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en" -PassThru -NoNewWindow
+          $up = $false
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
+          if (-not $up) { throw "whisper-server did not start" }
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $plain = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0
+          "plain:  $plain  ($($sw.ElapsedMilliseconds) ms)"
+          $sw.Restart()
+          $prompted = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0 -F language=en -F "prompt=cat, hat, bat, rat."
+          "prompt: $prompted  ($($sw.ElapsedMilliseconds) ms)"
+          Stop-Process $p.Id
+          if ($prompted -notmatch '"text"') { throw "no transcription returned" }
+
+      - name: Package installer
+        shell: bash
+        run: npx electron-builder --win --publish never
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: say-it-on-the-beat-windows
+          path: dist-electron/*.exe
