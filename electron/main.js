@@ -78,7 +78,29 @@ async function startOne(s, dir, gpu, model) {
   s.proc = proc; s.port = port; s.gpu = gpu;
   const up = await waitUp(port, 60000, () => exited || s.stopping);
   if (!up && !exited) { try { proc.kill(); } catch { /* ignore */ } }
-  return up;
+  if (up && gpu) await warmUp(port);
+  return up && !exited;
+}
+
+/** 1 s of silence -> 16 kHz 16-bit mono WAV */
+function silentWav() {
+  const n = 16000, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24);
+  b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  return b;
+}
+
+/** The GPU build prepares its shaders on the first request (~3 s): do that before the player speaks. */
+async function warmUp(port) {
+  const t0 = Date.now();
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([silentWav()], { type: 'audio/wav' }), 'warmup.wav');
+    form.append('response_format', 'json');
+    await fetch(`http://127.0.0.1:${port}/inference`, { method: 'POST', body: form });
+    log(`whisper warm-up ${Date.now() - t0} ms`);
+  } catch (e) { log('whisper warm-up failed ' + e); }
 }
 
 function ensureServer(lang) {
