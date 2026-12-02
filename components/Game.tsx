@@ -251,16 +251,20 @@ export default function Game() {
         } else {
           if (r.step !== 'judging') { r.step = 'judging'; setStep('judging'); setActive(-1); eng.accent = false; }
           const whisper = engineKindRef.current === 'whisper';
-          if (whisper && !r.flushed && rel > sayEnd + 0.4) { r.flushed = true; r.gotFinal = false; listenerRef.current?.flush(); }
-          const ready = whisper ? r.flushed && r.gotFinal : rel > sayEnd + 2.6;
-          if (r.bestCount === TILES || ready || rel > sayEnd + (whisper ? 15 : 3.5)) finalize(rel);
+          // close the recording a moment after the last beat, then judge on the final transcript
+          if (!r.flushed && rel > sayEnd + 0.4) {
+            r.flushed = true; r.gotFinal = false;
+            if (whisper) listenerRef.current?.flush(); else speech.flush();
+          }
+          const ready = r.flushed && r.gotFinal;
+          if (r.bestCount === TILES || ready || rel > sayEnd + (whisper ? 15 : 4)) finalize(rel);
         }
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [endGame, finalize, startRound]);
+  }, [endGame, finalize, startRound, speech.flush]);
 
   /** Mic + recognizer setup (shared by calibration and the round). */
   const setupMic = useCallback(async (devId: string, useCloud: boolean, manual: boolean) => {

@@ -125,6 +125,7 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
       restartsRef.current = restartsRef.current.filter((t) => now - t < 3000).concat(now);
       if (restartsRef.current.length > 8) { activeRef.current = false; setStatus('error'); return; }
       boundaryRef.current = 0; prefixRef.current = null; // new session = fresh result list
+      lastResultsRef.current = { length: 0, lastText: '', lastFinal: true };
       setStatus('restarting');
       startEngine();
     };
@@ -159,6 +160,16 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     setStatus('idle');
   }, []);
 
+  /**
+   * End the current recognition session now: the browser turns what it heard into a final
+   * result right away (instead of waiting for a pause), then onend starts a fresh session,
+   * so the next round never inherits this round's half-finished text.
+   */
+  const flush = useCallback(() => {
+    if (!activeRef.current) return;
+    try { recRef.current?.stop(); } catch { /* noop */ }
+  }, []);
+
   /** Call when moving to the next word so old text is ignored. */
   const nextWord = useCallback(() => {
     const { length, lastText, lastFinal } = lastResultsRef.current;
@@ -174,5 +185,5 @@ export function useSpeechGame(onTranscript: TranscriptHandler) {
     return () => clearTimeout(id);
   }, [soundLevel]);
 
-  return { start, stop, nextWord, status, heard, soundLevel, local, lastActivityRef };
+  return { start, stop, flush, nextWord, status, heard, soundLevel, local, lastActivityRef };
 }
