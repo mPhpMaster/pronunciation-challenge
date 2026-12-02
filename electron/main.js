@@ -83,22 +83,32 @@ async function startOne(s, dir, gpu, model) {
   return up && !exited;
 }
 
-/** 1 s of silence -> 16 kHz 16-bit mono WAV */
-function silentWav() {
+/**
+ * 1 s 440 Hz tone, faded in and out -> 16 kHz 16-bit mono WAV.
+ * Not silence: on silence the multilingual model (Arabic, Korean) hallucinates long text and the
+ * warm-up took 25 s or more; on this tone it returns at once.
+ */
+function warmupWav() {
   const n = 16000, b = Buffer.alloc(44 + n * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12);
   b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24);
   b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const t = i / 16000;
+    b.writeInt16LE(Math.round(0.3 * Math.sin(Math.PI * t) * Math.sin(2 * Math.PI * 440 * t) * 32767), 44 + i * 2);
+  }
   return b;
 }
 
-/** The GPU build prepares its shaders on the first request (~3 s): do that before the player speaks. */
+/** The GPU build prepares its shaders on the first request (~4 s): do that before the player speaks. */
 async function warmUp(port) {
   const t0 = Date.now();
   try {
     const form = new FormData();
-    form.append('file', new Blob([silentWav()], { type: 'audio/wav' }), 'warmup.wav');
+    form.append('file', new Blob([warmupWav()], { type: 'audio/wav' }), 'warmup.wav');
     form.append('response_format', 'json');
+    form.append('temperature', '0');
+    form.append('temperature_inc', '0');
     await fetch(`http://127.0.0.1:${port}/inference`, { method: 'POST', body: form });
     log(`whisper warm-up ${Date.now() - t0} ms`);
   } catch (e) { log('whisper warm-up failed ' + e); }
@@ -140,6 +150,8 @@ async function transcribe(wav, opts, retried = false) {
   form.append('file', new Blob([Buffer.from(wav)], { type: 'audio/wav' }), 'round.wav');
   form.append('response_format', 'json');
   form.append('temperature', '0');
+  // no retries at higher temperatures: on noise they made one recording take 15 s
+  form.append('temperature_inc', '0');
   form.append('language', lang);
   if (opts?.prompt) form.append('prompt', opts.prompt);
   try {
