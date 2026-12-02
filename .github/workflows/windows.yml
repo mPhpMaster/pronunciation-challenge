@@ -2,7 +2,7 @@ name: Windows app
 
 on:
   push:
-    branches: [windows-app]
+    branches: [main, windows-app]
     tags: ['v*']
   workflow_dispatch:
 
