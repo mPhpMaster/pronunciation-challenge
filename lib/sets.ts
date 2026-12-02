@@ -59,6 +59,13 @@ const KO: Card[][] = [
   [c('가방', '🎒'), c('가위', '✂️'), c('가지', '🍆')],
   [c('꽃', '🌸', '꼿'), c('꿀', '🍯'), c('꿈', '💭')],
 ];
+// Trick mode colors: a colored circle with another color's name written on it (say the color you see).
+export const COLORS: Record<string, Card[]> = {
+  'en-US': [c('red', '🔴', 'read', 'rad'), c('yellow', '🟡'), c('blue', '🔵', 'blew'), c('green', '🟢')],
+  'ar-SA': [c('أحمر', '🔴', 'احمر'), c('أصفر', '🟡', 'اصفر'), c('أزرق', '🔵', 'ازرق'), c('أخضر', '🟢', 'اخضر')],
+  'ko-KR': [c('빨강', '🔴', '빨간색'), c('노랑', '🟡', '노란색'), c('파랑', '🔵', '파란색'), c('초록', '🟢', '초록색')],
+};
+
 export const FAMILIES: Family[] = [
   ...EN.map((cards, i) => ({ id: `en-${i}`, lang: 'en-US', cards })),
   ...AR.map((cards, i) => ({ id: `ar-${i}`, lang: 'ar-SA', cards })),

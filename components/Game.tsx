@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BeatEngine } from '../lib/audio';
 import {
-  INTRO_BEATS, IN_APP_BROWSER, LIVES, PASS_TILES, ROUNDS_PER_LEVEL, TILES, bpmFor, judge, makeFamilyPicker, makeRound, roundPoints,
+  INTRO_BEATS, IN_APP_BROWSER, LIVES, PASS_TILES, ROUNDS_PER_LEVEL, TILES, bpmFor, judge, makeDecoys, makeFamilyPicker, makeRound, makeTrickPicker, roundPoints,
   type Card, type Difficulty,
 } from '../lib/game';
 import { FAMILIES, LANGS } from '../lib/sets';
@@ -22,7 +22,8 @@ type Phase = 'menu' | 'calibrate' | 'playing' | 'over';
 type Engine = 'whisper' | 'browser';
 type Step = 'intro' | 'say' | 'judging' | 'result';
 interface Stats { score: number; lives: number; level: number; round: number; perfect: number; bestPerfect: number; rounds: number }
-interface Board { cards: Card[]; seq: number[]; labels: boolean; key: number }
+/** decoys: trick mode, the card whose word is written on each tile (the picture is what counts) */
+interface Board { cards: Card[]; seq: number[]; labels: boolean; decoys: number[] | null; key: number }
 interface Verdict { pass: boolean; count: number; onBeat: number | null; heard: string }
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
@@ -51,6 +52,8 @@ export default function Game() {
   const [phase, setPhase] = useState<Phase>('menu');
   const [langIdx, setLangIdx] = useState(0);
   const [diff, setDiff] = useState<Difficulty>('medium');
+  const [trick, setTrick] = useState(false);
+  const trickRef = useRef(trick); trickRef.current = trick;
   const [engine, setEngine] = useState<Engine>('browser');
   const [stats, setStats] = useState<Stats>(fresh);
   const [board, setBoard] = useState<Board | null>(null);
@@ -192,7 +195,9 @@ export default function Game() {
     const s = statsRef.current;
     if (s.round === 1) cardsRef.current = pickerRef.current!(s.level);
     const cards = cardsRef.current;
-    const b: Board = { cards, seq: makeRound(cards.length, s.round), labels: s.round === 1, key: Date.now() };
+    const seq = makeRound(cards.length, s.round);
+    const decoys = trickRef.current ? makeDecoys(seq, cards.length, s.level) : null;
+    const b: Board = { cards, seq, labels: s.round === 1, decoys, key: Date.now() };
     boardRef.current = b; setBoard(b);
     rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1 };
     setStep('intro'); setCount(INTRO_BEATS); setActive(-1); setHits([]); setVerdict(null); setLiveHeard('');
@@ -354,7 +359,7 @@ export default function Game() {
     if (listenerRef.current) listenerRef.current.manual = true;
     statsRef.current = fresh(); setStats(fresh());
     missedRef.current = []; setMissed([]);
-    pickerRef.current = makeFamilyPicker(langRef.current);
+    pickerRef.current = trickRef.current ? makeTrickPicker(langRef.current) : makeFamilyPicker(langRef.current);
     eng.setMusicVolume(0.22); // keep the beat under the voice so recognition hears the player
     eng.start(bpmFor(diffRef.current, 1));
     phaseRef.current = 'playing'; setPhase('playing');
@@ -476,6 +481,12 @@ export default function Game() {
               {DIFFS.map((d) => <button key={d} onClick={() => setDiff(d)} className={`chip ${d === diff ? 'chip-on' : ''}`}>{t.diff[d]}</button>)}
             </div>
             <p className="text-xs muted">{t.needTiles(need)}</p>
+            <p className="label pt-1">{t.mode}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setTrick(false)} className={`chip ${!trick ? 'chip-on' : ''}`}>{t.modeNormal}</button>
+              <button onClick={() => setTrick(true)} className={`chip ${trick ? 'chip-on' : ''}`}>{t.modeTrick}</button>
+            </div>
+            {trick && <p className="text-xs muted">{t.trickHint}</p>}
             {!IS_NATIVE && !DESKTOP && <>
             <p className="label pt-1">{t.engine}</p>
             <div className="grid grid-cols-2 gap-2">
@@ -549,7 +560,12 @@ export default function Game() {
                 return (
                   <div key={i} data-testid="tile" data-word={card.word} className={`tile aspect-square ${cls}`}>
                     <span className="emoji text-[2.5rem] sm:text-6xl leading-none">{card.emoji}</span>
-                    {(board.labels || step === 'result') && <span className="mt-1.5 text-xs sm:text-base font-medium" dir="auto">{card.word}</span>}
+                    {board.decoys ? (
+                      <>
+                        <span className={`mt-1.5 text-sm sm:text-xl font-semibold uppercase ${step === 'result' && board.decoys[i] !== ci ? 'line-through opacity-50' : ''}`} dir="auto">{board.cards[board.decoys[i]].word}</span>
+                        {step === 'result' && board.decoys[i] !== ci && <span className="text-xs sm:text-sm font-medium" dir="auto">{card.word}</span>}
+                      </>
+                    ) : (board.labels || step === 'result') && <span className="mt-1.5 text-xs sm:text-base font-medium" dir="auto">{card.word}</span>}
                   </div>
                 );
               })}
@@ -557,7 +573,7 @@ export default function Game() {
 
             <div className="min-h-[5.5rem] text-center">
               {step === 'intro' && <div className="title text-6xl tabular-nums text-[var(--amber)]">{count}</div>}
-              {step === 'say' && <div className="text-3xl font-semibold text-[var(--amber)]">{t.sayNow}</div>}
+              {step === 'say' && <div className="text-3xl font-semibold text-[var(--amber)]">{board.decoys ? t.sayWhatYouSee : t.sayNow}</div>}
               {step === 'judging' && <div className="text-xl muted">{t.judging}</div>}
               {step === 'result' && verdict && (
                 <div className="animate-fade">
