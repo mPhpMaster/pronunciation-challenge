@@ -26,6 +26,24 @@ export function encodeWav(samples: Float32Array, rate = 16000): ArrayBuffer {
   return buf;
 }
 
+/**
+ * Whisper sometimes makes up text from noise, usually one phrase on repeat ("أكثر من أكثر من …").
+ * Nobody says more than ~4 words a second, and a round has 8 words, so a phrase repeated past 8 words is made up.
+ */
+export function isHallucination(text: string, secs: number): boolean {
+  const w = text.split(/[\s,.،؛!?]+/).filter(Boolean);
+  if (w.length > 3 + 4 * secs) return true;
+  for (let n = 2; n <= 4; n++) {
+    for (let i = 0; i + n * 3 <= w.length; i++) {
+      const p = w.slice(i, i + n).join(' ');
+      let k = 1;
+      while (w.slice(i + k * n, i + (k + 1) * n).join(' ') === p) k++;
+      if (k >= 3 && k * n > 8) return true;
+    }
+  }
+  return false;
+}
+
 type Handler = (e: MessageEvent) => void;
 
 export class DesktopWhisperWorker {
@@ -44,8 +62,11 @@ export class DesktopWhisperWorker {
     const wav = encodeWav(m.audio as Float32Array);
     DESKTOP.transcribe(wav, { lang: this.lang, prompt: this.prompt })
       .then((r) => {
-        const text = (r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-        DESKTOP.log(`transcribe ${Math.round((m.audio.length / 16000) * 10) / 10}s -> "${text}" (${r.ms} ms${r.gpu ? ' gpu' : ''})${r.error ? ' ERROR ' + r.error : ''}`);
+        let text = (r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+        const secs = m.audio.length / 16000;
+        const dropped = isHallucination(text, secs);
+        DESKTOP.log(`transcribe ${Math.round(secs * 10) / 10}s -> "${text.slice(0, 200)}" (${r.ms} ms${r.gpu ? ' gpu' : ''})${dropped ? ' DROPPED: not speech' : ''}${r.error ? ' ERROR ' + r.error : ''}`);
+        if (dropped) text = '';
         this.emit({ type: 'result', id: m.id, text, final: m.final, ms: r.ms });
       })
       .catch((e) => { DESKTOP.log('transcribe failed ' + e); this.emit({ type: 'result', id: m.id, text: '', final: m.final }); });

@@ -53,6 +53,8 @@ jobs:
           $base = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
           curl.exe -sSL -o whisper/ggml-base.en-q5_1.bin "$base/ggml-base.en-q5_1.bin"
           curl.exe -sSL -o whisper/ggml-base-q5_1.bin "$base/ggml-base-q5_1.bin"
+          # Silero voice detection (0.9 MB): no text from noise instead of made-up sentences
+          curl.exe -sSL -o whisper/ggml-silero-v5.1.2.bin "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
           Get-ChildItem whisper | Select-Object Name, Length
           "WHISPER_TAG=$tag" >> $env:GITHUB_ENV
 
@@ -97,7 +99,7 @@ jobs:
           # the runner has no graphics card, so the Vulkan build must also work on the CPU alone
           foreach ($dir in 'whisper', 'whisper-gpu') {
             "== $dir"
-            $p = Start-Process -FilePath "$dir\whisper-server.exe" -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en" -PassThru -NoNewWindow
+            $p = Start-Process -FilePath "$dir\whisper-server.exe" -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en --vad -vm whisper\ggml-silero-v5.1.2.bin -vp 300 -vspd 100 -vsd 300" -PassThru -NoNewWindow
             $up = $false
             for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
             if (-not $up) { throw "$dir whisper-server did not start" }
