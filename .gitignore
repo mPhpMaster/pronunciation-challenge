@@ -5,3 +5,4 @@ public/ort
 *.tsbuildinfo
 whisper/
 dist-electron/
+*.whl
