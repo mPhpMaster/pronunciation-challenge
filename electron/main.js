@@ -16,6 +16,7 @@ const WHISPER_GPU = path.join(ROOT, 'whisper-gpu');
 // English has its own smaller-vocabulary model; Arabic and Korean use the multilingual one
 const MODELS = { en: 'ggml-base.en-q5_1.bin', ar: 'ggml-base-q5_1.bin', ko: 'ggml-base-q5_1.bin' };
 const langOf = (l) => (MODELS[l] ? l : 'en');
+const VAD_MODEL = path.join(WHISPER, 'ggml-silero-v5.1.2.bin');
 let gpuFailed = false;
 
 // ---- log file (helps when something does not work on a player's PC) ----
@@ -64,6 +65,9 @@ async function startOne(s, dir, gpu, model) {
   const port = await freePort();
   const threads = gpu ? 4 : Math.max(2, Math.min(8, require('os').cpus().length - 1));
   const args = ['-m', model, '--host', '127.0.0.1', '--port', String(port), '-t', String(threads), '-l', s.lang];
+  // Silero voice detection: noise or silence gives no text instead of a made-up sentence
+  // ("أكثر من أكثر من …" when nobody spoke). The padding keeps word edges, so results match no-VAD.
+  if (fs.existsSync(VAD_MODEL)) args.push('--vad', '-vm', VAD_MODEL, '-vp', '300', '-vspd', '100', '-vsd', '300');
   log(`starting whisper-server (${gpu ? 'gpu' : 'cpu'}) ${args.join(' ')}`);
   let exited = false;
   const proc = spawn(path.join(dir, EXE), args, { cwd: dir, windowsHide: true });
@@ -110,6 +114,7 @@ async function warmUp(port) {
     form.append('response_format', 'json');
     form.append('temperature', '0');
     form.append('temperature_inc', '0');
+    form.append('vad', 'false'); // the tone is not speech: without this the encoder would not run
     await fetch(`http://127.0.0.1:${port}/inference`, { method: 'POST', body: form });
     log(`whisper warm-up ${Date.now() - t0} ms`);
   } catch (e) { log('whisper warm-up failed ' + e); }
