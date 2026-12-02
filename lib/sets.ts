@@ -59,11 +59,15 @@ const KO: Card[][] = [
   [c('가방', '🎒'), c('가위', '✂️'), c('가지', '🍆')],
   [c('꽃', '🌸', '꼿'), c('꿀', '🍯'), c('꿈', '💭')],
 ];
-// Trick mode colors: a colored circle with another color's name written on it (say the color you see).
-export const COLORS: Record<string, Card[]> = {
-  'en-US': [c('red', '🔴', 'read', 'rad'), c('yellow', '🟡'), c('blue', '🔵', 'blew'), c('green', '🟢')],
-  'ar-SA': [c('أحمر', '🔴', 'احمر'), c('أصفر', '🟡', 'اصفر'), c('أزرق', '🔵', 'ازرق'), c('أخضر', '🟢', 'اخضر')],
-  'ko-KR': [c('빨강', '🔴', '빨간색'), c('노랑', '🟡', '노란색'), c('파랑', '🔵', '파란색'), c('초록', '🟢', '초록색')],
+// "Don't read" runner: color names, painted in another color on the boards. `css` is the paint.
+export type InkColor = 'red' | 'yellow' | 'blue' | 'green' | 'pink' | 'orange' | 'purple';
+export interface RunnerColor { key: InkColor; css: string; card: Card }
+const INK: Record<InkColor, string> = { red: '#ef4444', yellow: '#facc15', blue: '#3b82f6', green: '#22c55e', pink: '#f472b6', orange: '#fb923c', purple: '#a855f7' };
+const rc = (key: InkColor, word: string, ...variants: string[]): RunnerColor => ({ key, css: INK[key], card: c(word, '', ...variants) });
+export const RUNNER_COLORS: Record<string, RunnerColor[]> = {
+  'en-US': [rc('red', 'red', 'read', 'rad'), rc('yellow', 'yellow'), rc('blue', 'blue', 'blew'), rc('green', 'green'), rc('pink', 'pink'), rc('orange', 'orange'), rc('purple', 'purple')],
+  'ar-SA': [rc('red', 'أحمر', 'احمر', 'حمرا', 'حمراء'), rc('yellow', 'أصفر', 'اصفر', 'صفرا', 'صفراء'), rc('blue', 'أزرق', 'ازرق', 'زرقا', 'زرقاء'), rc('green', 'أخضر', 'اخضر', 'خضرا', 'خضراء'), rc('pink', 'وردي', 'زهري', 'بمبي'), rc('orange', 'برتقالي', 'برتقاني'), rc('purple', 'بنفسجي', 'موف')],
+  'ko-KR': [rc('red', '빨강', '빨간색', '빨간'), rc('yellow', '노랑', '노란색', '노란'), rc('blue', '파랑', '파란색', '파란'), rc('green', '초록', '초록색'), rc('pink', '분홍', '분홍색', '핑크'), rc('orange', '주황', '주황색'), rc('purple', '보라', '보라색')],
 };
 
 export const FAMILIES: Family[] = [

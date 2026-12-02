@@ -57,3 +57,26 @@ html[lang='ko'] body { font-family: var(--font-kr), var(--font-ui), system-ui, s
   .stat-n { @apply text-3xl font-semibold tabular-nums; }
   .stat-l { @apply text-xs text-[var(--muted)] mt-1 px-1; }
 }
+
+/* "Don't read" runner: a road into the distance, wooden boards coming toward the player, a ball that goes through */
+.runner-stage { perspective: 600px; min-height: 360px; }
+.runner-road { position: absolute; inset: 18% 0 0 0; background: linear-gradient(#2a2723, #3a3631); clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); }
+.runner-board {
+  position: absolute; left: 50%; top: 40%; width: min(64vw, 300px); aspect-ratio: 1 / 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8%;
+  background: #d8b98a; border-radius: 10px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  background-image: repeating-linear-gradient(90deg, rgba(0,0,0,0.04) 0 2px, transparent 2px 18px);
+  transform-origin: 50% 100%; will-change: transform, opacity; transition: background-color 150ms;
+}
+.runner-board.is-pass { background-color: #bfe3c8; }
+.runner-board.is-crash { background-color: #e9a7a4; }
+.runner-word { font-family: var(--font-display), var(--font-ui), var(--font-kr), sans-serif; font-weight: 700; font-size: clamp(30px, 10vw, 52px); line-height: 1; text-transform: uppercase; }
+.runner-hole { width: 34%; aspect-ratio: 1 / 1; border-radius: 999px; background: #3a3631; box-shadow: inset 0 6px 10px rgba(0,0,0,0.5); }
+.runner-ball {
+  position: absolute; left: 50%; bottom: 6%; width: 56px; height: 56px; margin-left: -28px; border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #fff3b0, #f5c518 55%, #b88a00); box-shadow: 0 8px 16px rgba(0,0,0,0.4);
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms;
+}
+.runner-ball.through { transform: translateY(-120px) scale(0.6); opacity: 0.2; }
+.runner-ball.crash { animation: ball-crash 400ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes ball-crash { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-10px); } 75% { transform: translateX(10px); } }
