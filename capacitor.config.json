@@ -1,0 +1,6 @@
+{
+  "appId": "com.mphpmaster.sayitonbeat",
+  "appName": "قلها على الإيقاع",
+  "webDir": "out",
+  "android": { "allowMixedContent": false }
+}

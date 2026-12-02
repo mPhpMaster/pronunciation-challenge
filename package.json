@@ -1,29 +1,79 @@
 {
- "name": "pronunciation-challenge",
- "version": "0.1.0",
- "private": true,
- "scripts": {
-  "dev": "next dev",
-  "build": "next build",
-  "start": "next start",
-  "test": "node --test tests/*.test.mjs",
-  "ort": "node -e \"const fs=require('fs');fs.mkdirSync('public/ort',{recursive:true});for(const f of ['ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm'])fs.copyFileSync('node_modules/@huggingface/transformers/dist/'+f,'public/ort/'+f)\"",
-  "predev": "npm run ort",
-  "prebuild": "npm run ort"
- },
- "dependencies": {
-  "@huggingface/transformers": "3.8.1",
-  "fastest-levenshtein": "1.0.16",
-  "next": "15.5.29",
-  "react": "19.3.1",
-  "react-dom": "19.3.1"
- },
- "devDependencies": {
-  "@types/node": "26.6.11",
-  "@types/react": "19.3.3",
-  "autoprefixer": "10.7.1",
-  "postcss": "8.5.34",
-  "tailwindcss": "3.4.19",
-  "typescript": "5.9.3"
- }
+  "name": "pronunciation-challenge",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --test tests/*.test.mjs",
+    "ort": "node -e \"const fs=require('fs');fs.mkdirSync('public/ort',{recursive:true});for(const f of ['ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm'])fs.copyFileSync('node_modules/@huggingface/transformers/dist/'+f,'public/ort/'+f)\"",
+    "predev": "npm run ort",
+    "prebuild": "npm run ort",
+    "android": "next build && npx cap sync android",
+    "desktop": "next build && electron ."
+  },
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "fastest-levenshtein": "1.0.16",
+    "next": "15.5.29",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/android": "^8.6.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "autoprefixer": "10.7.1",
+    "postcss": "8.5.34",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.9.3",
+    "@capacitor/cli": "^8.6.3",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.0.0"
+  },
+  "main": "electron/main.js",
+  "build": {
+    "appId": "com.mphpmaster.sayitonbeat",
+    "productName": "Say It On The Beat",
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "out",
+        "to": "out",
+        "filter": [
+          "**/*",
+          "!ort/**"
+        ]
+      },
+      {
+        "from": "whisper",
+        "to": "whisper"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "SayItOnTheBeat-Setup.${ext}",
+      "shortcutName": "قلها على الإيقاع"
+    },
+    "directories": {
+      "output": "dist-electron"
+    }
+  }
 }
