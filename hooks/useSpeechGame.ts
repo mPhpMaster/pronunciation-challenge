@@ -3,12 +3,14 @@
 // while the game is PLAYING, and a per-word transcript buffer based on `resultIndex`.
 // Uses Chrome's on-device recognition when the language pack is installed (much lower latency).
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { IS_NATIVE, NativeRecognition } from '../lib/nativeSpeech';
 
 export type SpeechStatus = 'idle' | 'listening' | 'restarting' | 'denied' | 'error';
 export type TranscriptHandler = (text: string, isFinal: boolean) => void;
 
 function getRecognitionCtor(): any {
   if (typeof window === 'undefined') return null;
+  if (IS_NATIVE) return NativeRecognition; // Android app: the phone's own recognizer
   return (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
 }
 

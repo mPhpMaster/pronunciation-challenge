@@ -3,7 +3,7 @@
 // when the mic stream is unavailable (e.g. Android, where it conflicts with recognition).
 import { useEffect, useRef } from 'react';
 
-export default function Waveform({ analyser, level, active }: { analyser: AnalyserNode | null; level: number; active: boolean }) {
+export default function Waveform({ analyser, level, active, getLevel }: { analyser: AnalyserNode | null; level: number; active: boolean; getLevel?: () => number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const levelRef = useRef(level);
   levelRef.current = level;
@@ -28,7 +28,7 @@ export default function Waveform({ analyser, level, active }: { analyser: Analys
         smooth = smooth * 0.7 + Math.min(1, rms * 5) * 0.3;
         amp = (i) => { const idx = Math.floor((i / bars) * data.length); return Math.abs(data[idx] - 128) / 128 * 2.2 + smooth * 0.4; };
       } else {
-        smooth = smooth * 0.85 + levelRef.current * 0.15;
+        smooth = smooth * 0.85 + (getLevel ? getLevel() : levelRef.current) * 0.15;
         const t = performance.now() / 160;
         amp = (i) => smooth * (0.35 + 0.65 * Math.abs(Math.sin(t + i * 0.55) * Math.cos(t * 0.7 + i * 0.21)));
       }
@@ -43,7 +43,7 @@ export default function Waveform({ analyser, level, active }: { analyser: Analys
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, [analyser, active]);
+  }, [getLevel, analyser, active]);
 
   return <canvas ref={ref} className="w-full h-14" aria-label="مؤشر الميكروفون" />;
 }

@@ -1,0 +1,37 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main, android-app]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install
+        run: npm install --ignore-scripts
+      - name: Build web game
+        run: npx next build
+      - name: Copy into the Android project
+        run: |
+          rm -rf out/ort   # Whisper runtime is not used inside the app
+          npx cap sync android
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: say-it-on-the-beat-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

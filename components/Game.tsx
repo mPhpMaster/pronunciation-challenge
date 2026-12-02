@@ -6,6 +6,7 @@ import {
   type Card, type Difficulty,
 } from '../lib/game';
 import { LANGS } from '../lib/sets';
+import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
 import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
@@ -99,7 +100,7 @@ export default function Game() {
     const debug = new URLSearchParams(location.search).has('debug');
     let reason: 'inapp' | 'insecure' | 'nospeech' | undefined;
     if (!window.isSecureContext) reason = 'insecure';
-    else if (IN_APP_BROWSER.test(navigator.userAgent)) reason = 'inapp';
+    else if (!IS_NATIVE && IN_APP_BROWSER.test(navigator.userAgent)) reason = 'inapp';
     else if (!navigator.mediaDevices?.getUserMedia && !webSpeech) reason = 'nospeech';
     const finish = (webgpu: boolean) => {
       setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
@@ -274,7 +275,7 @@ export default function Game() {
     // Chrome can recognize from a track we provide: wait for the mic so it gets the boosted signal.
     const viaTrack = engine === 'browser' && canListenToTrack();
     if (engine === 'browser' && !viaTrack) speech.start(L.lang, useCloud); // must start inside the tap (iOS)
-    const android = /Android/i.test(navigator.userAgent); // second capture conflicts with the recognizer there
+    const android = IS_NATIVE || /Android/i.test(navigator.userAgent); // second capture conflicts with the recognizer there
     if (engine === 'whisper' || !android) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: {
@@ -326,7 +327,7 @@ export default function Game() {
 
   const startGame = useCallback(async () => {
     setMicErr(''); setNewRecord(false);
-    if (!loadCalib()) return openCalibration(); // first time: calibrate the mic
+    if (!IS_NATIVE && !loadCalib()) return openCalibration(); // first time: calibrate the mic (the app uses the phone's recognizer directly)
     teardownMic();
     if (!(await setupMic(deviceId, cloud, true))) return;
     beginGame();
@@ -434,6 +435,7 @@ export default function Game() {
               {DIFFS.map((d) => <button key={d.id} onClick={() => setDiff(d.id)} className={`chip ${d.id === diff ? 'chip-on' : ''}`}>{d.label}</button>)}
             </div>
             <p className="text-xs text-black/60">لازم تنطق {need} من 8 صح وبالترتيب لتعدّي الجولة.</p>
+            {!IS_NATIVE && <>
             <p className="label">محرك التعرف على الصوت</p>
             <div className="grid grid-cols-2 gap-2">
               <button disabled={!env.webSpeech} className={`chip text-sm ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>محرك المتصفح ⚡</button>
@@ -441,10 +443,11 @@ export default function Game() {
                 Whisper AI {model.state === 'ready' ? `✓` : ''}
               </button>
             </div>
+            </>}
           </div>
 
           <button onClick={startGame} className="btn-primary">العب الآن ▶</button>
-          <button onClick={openCalibration} className="text-sm text-white font-bold underline">🎚️ معايرة الميكروفون</button>
+          {!IS_NATIVE && <button onClick={openCalibration} className="text-sm text-white font-bold underline">🎚️ معايرة الميكروفون</button>}
           {micErr && <p className="panel text-rose-700 text-sm text-center max-w-sm">{micErr}</p>}
           {best > 0 && <p className="text-white font-bold">🏆 أفضل نتيجة: <b className="tabular-nums">{best}</b></p>}
         </section>
@@ -522,7 +525,7 @@ export default function Game() {
           </div>
 
           <footer className="space-y-1">
-            <Waveform analyser={analyser} level={micLevel} active={step === 'say'} />
+            <Waveform analyser={analyser} level={micLevel} active={step === 'say'} getLevel={IS_NATIVE ? nativeLevel : undefined} />
             <div className="text-center text-xs text-white/80">
               🎙️ {engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? `الميكروفون يستمع${speech.local ? ' · على الجهاز ⚡' : ''}` : 'جاري تشغيل الميكروفون…'}
             </div>
@@ -564,7 +567,7 @@ export default function Game() {
             <button onClick={startGame} className="btn-primary">العب مرة أخرى ↻</button>
             <button onClick={share} className="btn-secondary">تحدّ صديقك 📣</button>
             <button onClick={() => { phaseRef.current = 'menu'; setPhase('menu'); }} className="btn-secondary">القائمة</button>
-            <button onClick={openCalibration} className="btn-secondary">🎚️ المايك</button>
+            {!IS_NATIVE && <button onClick={openCalibration} className="btn-secondary">🎚️ المايك</button>}
           </div>
           {toast && <p className="panel font-bold text-emerald-700">{toast}</p>}
         </section>
