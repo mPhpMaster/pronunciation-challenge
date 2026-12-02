@@ -6,6 +6,7 @@ import {
   type Card, type Difficulty,
 } from '../lib/game';
 import { LANGS } from '../lib/sets';
+import { CALIB_WORDS, STRINGS, dirOf, uiLangOf } from '../lib/i18n';
 import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
 import { DESKTOP, DesktopWhisperWorker } from '../lib/desktopWhisper';
 import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
@@ -22,7 +23,7 @@ interface Stats { score: number; lives: number; level: number; round: number; pe
 interface Board { cards: Card[]; seq: number[]; labels: boolean; key: number }
 interface Verdict { pass: boolean; count: number; onBeat: number | null; heard: string }
 
-const DIFFS: { id: Difficulty; label: string }[] = [{ id: 'easy', label: 'سهل' }, { id: 'medium', label: 'متوسط' }, { id: 'hard', label: 'صعب' }];
+const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
 const fresh = (): Stats => ({ score: 0, lives: LIVES, level: 1, round: 1, perfect: 0, bestPerfect: 0, rounds: 0 });
 const mb = (b: number) => (b / 1048576).toFixed(1);
 
@@ -69,7 +70,10 @@ export default function Game() {
 
   const L = LANGS[langIdx];
   const isEnglish = L.lang.startsWith('en');
-  const whisperCfg = isEnglish ? (env?.webgpu ? WHISPER_MODELS.en : WHISPER_MODELS.enLite) : WHISPER_MODELS.ar;
+  const ui = uiLangOf(L.lang);
+  const t = STRINGS[ui];
+  const wLang = ui; // whisper.cpp language code: en / ar / ko
+  const whisperCfg = isEnglish ? (env?.webgpu ? WHISPER_MODELS.en : WHISPER_MODELS.enLite) : ui === 'ko' ? WHISPER_MODELS.ko : WHISPER_MODELS.ar;
   const model = useWhisperModel(whisperCfg.id);
 
   const engineRef = useRef<BeatEngine | null>(null);
@@ -118,6 +122,12 @@ export default function Game() {
     const c = loadCalib();
     if (c) { setCalibThr(c.threshold); setMicGain(c.gain); setDeviceId(c.deviceId || ''); setCloud(!!c.cloud); }
     setBest(Number(localStorage.getItem('pc_best2') || 0));
+    {
+      const saved = localStorage.getItem('pc_lang');
+      const want = saved || (navigator.language || 'en').slice(0, 2).toLowerCase();
+      const i = LANGS.findIndex((l) => l.lang === saved || l.lang.startsWith(want));
+      if (i >= 0) setLangIdx(i);
+    }
   }, []);
 
   // Chrome on-device speech pack: download on the first tap (needs user activation).
@@ -131,7 +141,11 @@ export default function Game() {
   // Whisper model preload when it is the chosen engine.
   useEffect(() => { if (env?.ok && engine === 'whisper' && !DESKTOP) model.load(); }, [env, engine, model.load]);
   // Windows app: start the recognizer for the chosen language while the menu is showing
-  useEffect(() => { if (DESKTOP) void DESKTOP.ensure(isEnglish ? 'en' : 'ar'); }, [isEnglish]);
+  useEffect(() => { if (DESKTOP) void DESKTOP.ensure(wLang); }, [wLang]);
+  // the whole interface follows the words language; remember the choice
+  useEffect(() => {
+    document.documentElement.lang = ui; document.documentElement.dir = dirOf(ui);
+  }, [ui]);
   // The recognizers listen to the boosted mic, so the Whisper voice threshold is scaled by the same gain.
   useEffect(() => {
     calibRef.current = calibThr; gainRef.current = micGain;
@@ -160,6 +174,8 @@ export default function Game() {
     if (phaseRef.current !== 'playing') return;
     applyTranscript(text, isFinal);
   }, [applyTranscript]);
+  // ?debug=1: lets tests feed recognizer text (mic test included)
+  useEffect(() => { if (env?.debug) (window as any).__pcTranscript = handleTranscript; }, [env?.debug, handleTranscript]);
 
   const speech = useSpeechGame(handleTranscript);
 
@@ -284,10 +300,10 @@ export default function Game() {
     // Chrome can recognize from a track we provide: wait for the mic so it gets the boosted signal.
     const dw = desktopRef.current;
     if (dw) {
-      dw.lang = isEnglish ? 'en' : 'ar';
-      if (!manual) dw.prompt = isEnglish ? 'cat, hat, bat.' : 'قلب، كلب.'; // calibration words
+      dw.lang = wLang;
+      if (!manual) dw.prompt = CALIB_WORDS[ui].join(', ') + '.'; // microphone-test words
       const st = await DESKTOP!.ensure(dw.lang);
-      if (!st.ok) { setMicErr('تعذّر تشغيل محرك التعرف على الكلام في البرنامج. أغلق البرنامج وافتحه من جديد.'); DESKTOP!.log('ensure failed ' + st.error); return false; }
+      if (!st.ok) { setMicErr(t.errDesktopEngine); DESKTOP!.log('ensure failed ' + st.error); return false; }
     }
     const viaTrack = engine === 'browser' && canListenToTrack();
     if (engine === 'browser' && !viaTrack) speech.start(L.lang, useCloud); // must start inside the tap (iOS)
@@ -317,7 +333,7 @@ export default function Game() {
         }
       } catch {
         if (viaTrack) speech.start(L.lang, useCloud); // no mic stream of our own: let the browser capture
-        if (engine === 'whisper') { setMicErr('لم نتمكن من الوصول للميكروفون. اسمح للمتصفح باستخدامه ثم أعد المحاولة.'); return false; }
+        if (engine === 'whisper') { setMicErr(t.errMic); return false; }
       }
     }
     return true;
@@ -360,19 +376,19 @@ export default function Game() {
 
   useEffect(() => {
     if (speech.status !== 'denied') return;
-    setMicErr('تم رفض إذن الميكروفون. فعّله من إعدادات المتصفح ثم أعد المحاولة.');
+    setMicErr(t.errMicDenied);
     if (phaseRef.current !== 'menu') { engineRef.current?.stop(); teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }
   }, [speech.status, teardownMic]);
 
   const share = async () => {
     const words = missed.length ? missed[missed.length - 1].map((c) => c.word).join(' / ') : '';
     const url = location.origin + location.pathname;
-    const text = `وصلت للمستوى ${stats.level} في تحدي النطق على الإيقاع بـ ${stats.score} نقطة${words ? ` ولساني تلخبط عند (${words})` : ''}! تقدر تتعداني؟ ${url}`;
+    const text = t.shareText(stats.level, stats.score, words, url);
     try {
-      if (navigator.share) await navigator.share({ text, title: 'تحدي النطق' });
-      else { await navigator.clipboard.writeText(text); setToast('تم نسخ رسالة التحدي ✅'); }
+      if (navigator.share) await navigator.share({ text, title: 'Pronunciation Challenge' });
+      else { await navigator.clipboard.writeText(text); setToast(t.copied); }
     } catch {
-      try { await navigator.clipboard.writeText(text); setToast('تم نسخ رسالة التحدي ✅'); } catch { /* noop */ }
+      try { await navigator.clipboard.writeText(text); setToast(t.copied); } catch { /* noop */ }
     }
     setTimeout(() => setToast(''), 2200);
   };
@@ -390,13 +406,13 @@ export default function Game() {
       <main className="min-h-dvh flex items-center justify-center p-6 text-center">
         <div className="panel max-w-md space-y-5">
           <div className="emoji text-6xl">🎤</div>
-          <h1 className="text-2xl font-black">افتح الرابط في Safari أو Chrome للعب</h1>
+          <h1 className="text-2xl font-black">{t.openInBrowser}</h1>
           <p className="leading-relaxed">
-            {env.reason === 'inapp' && 'متصفح التطبيق الذي فتحت منه الرابط لا يسمح باستخدام الميكروفون. اضغط على ⋯ واختر «فتح في المتصفح».'}
-            {env.reason === 'insecure' && 'الميكروفون يعمل فقط على رابط آمن (HTTPS).'}
-            {env.reason === 'nospeech' && 'هذا المتصفح لا يدعم التعرف على الصوت. جرّب أحدث نسخة من Chrome أو Edge أو Safari.'}
+            {env.reason === 'inapp' && t.inApp}
+            {env.reason === 'insecure' && t.insecure}
+            {env.reason === 'nospeech' && t.noSpeech}
           </p>
-          <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(location.href).then(() => setToast('تم نسخ الرابط'))}>نسخ رابط اللعبة</button>
+          <button className="btn-secondary" onClick={() => navigator.clipboard?.writeText(location.href).then(() => setToast(t.linkCopied))}>{t.copyLink}</button>
           {toast && <p className="font-bold text-emerald-700">{toast}</p>}
         </div>
       </main>
@@ -412,8 +428,8 @@ export default function Game() {
       {phase === 'menu' && needsPreload && (
         <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-6 p-6 text-center">
           <div className="emoji text-7xl animate-bounce">🧠</div>
-          <h2 className="title text-3xl">نجهّز محرك الذكاء الاصطناعي الصوتي…</h2>
-          <p className="text-white/80 max-w-sm">يتم تحميل نموذج Whisper داخل متصفحك مرة واحدة فقط، وبعدها يعمل فوراً.</p>
+          <h2 className="title text-3xl">{t.preloadTitle}</h2>
+          <p className="text-white/80 max-w-sm">{t.preloadText}</p>
           <div className="w-full max-w-sm">
             <div className="h-5 rounded-full bg-white border-4 border-black overflow-hidden" dir="ltr">
               <div className="h-full bg-yellow-300 transition-all" style={{ width: `${pct}%` }} />
@@ -422,8 +438,8 @@ export default function Game() {
               {model.state === 'error' ? '' : pct >= 99.9 ? 'Warming up…' : model.progress.total ? `${mb(model.progress.loaded)} / ${mb(model.progress.total)} MB` : 'Connecting…'}
             </div>
           </div>
-          {model.state === 'error' && <p className="text-yellow-200 text-sm max-w-sm">تعذّر تحميل النموذج على هذا الجهاز.</p>}
-          {env.webSpeech && <button className="text-sm text-white underline" onClick={() => { setSkipPreload(true); setEngine('browser'); }}>العب الآن بمحرك المتصفح</button>}
+          {model.state === 'error' && <p className="text-yellow-200 text-sm max-w-sm">{t.preloadError}</p>}
+          {env.webSpeech && <button className="text-sm text-white underline" onClick={() => { setSkipPreload(true); setEngine('browser'); }}>{t.playWithBrowser}</button>}
         </section>
       )}
 
@@ -435,28 +451,28 @@ export default function Game() {
               {['🐱', '🎩', '🦇', '🐱'].map((e, i) => <div key={i} className={`tile w-16 h-16 text-4xl ${i === 1 ? 'tile-active' : ''}`}><span className="emoji">{e}</span></div>)}
             </div>
             <h1 className="title text-5xl sm:text-7xl" dir="ltr">Pronunciation <span className="text-yellow-300">Challenge</span></h1>
-            <p className="title text-2xl mt-1">قلها على الإيقاع!</p>
-            <p className="mt-2 text-white/90 font-bold">8 صور، كلمات متشابهة، وإيقاع ما يرحم 🎵</p>
+            <p className="title text-2xl mt-1">{t.tagline}</p>
+            <p className="mt-2 text-white/90 font-bold">{t.pitch}</p>
           </div>
 
           <div className="panel w-full max-w-md space-y-3">
-            <p className="label">لغة الكلمات</p>
-            <div className="grid grid-cols-2 gap-2">
+            <p className="label">{t.wordsLang}</p>
+            <div className="grid grid-cols-3 gap-2">
               {LANGS.map((l, i) => (
-                <button key={l.lang} onClick={() => setLangIdx(i)} className={`chip ${i === langIdx ? 'chip-on' : ''}`}>
+                <button key={l.lang} onClick={() => { setLangIdx(i); try { localStorage.setItem('pc_lang', l.lang); } catch {} }} className={`chip ${i === langIdx ? 'chip-on' : ''}`}>
                   <span className="rounded-md bg-black text-white px-2 text-sm">{l.badge}</span>{l.label}
                 </button>
               ))}
             </div>
-            <p className="label">الصعوبة</p>
+            <p className="label">{t.difficulty}</p>
             <div className="grid grid-cols-3 gap-2">
-              {DIFFS.map((d) => <button key={d.id} onClick={() => setDiff(d.id)} className={`chip ${d.id === diff ? 'chip-on' : ''}`}>{d.label}</button>)}
+              {DIFFS.map((d) => <button key={d} onClick={() => setDiff(d)} className={`chip ${d === diff ? 'chip-on' : ''}`}>{t.diff[d]}</button>)}
             </div>
-            <p className="text-xs text-black/60">لازم تنطق {need} من 8 صح وبالترتيب لتعدّي الجولة.</p>
+            <p className="text-xs text-black/60">{t.needToPass(need)}</p>
             {!IS_NATIVE && !DESKTOP && <>
-            <p className="label">محرك التعرف على الصوت</p>
+            <p className="label">{t.engineTitle}</p>
             <div className="grid grid-cols-2 gap-2">
-              <button disabled={!env.webSpeech} className={`chip text-sm ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>محرك المتصفح ⚡</button>
+              <button disabled={!env.webSpeech} className={`chip text-sm ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>{t.engineBrowser}</button>
               <button className={`chip text-sm ${engine === 'whisper' ? 'chip-on' : ''}`} onClick={() => { setEngine('whisper'); setSkipPreload(false); }}>
                 Whisper AI {model.state === 'ready' ? `✓` : ''}
               </button>
@@ -464,10 +480,10 @@ export default function Game() {
             </>}
           </div>
 
-          <button onClick={startGame} className="btn-primary">العب الآن ▶</button>
-          {!IS_NATIVE && <button onClick={openCalibration} className="text-sm text-white font-bold underline">🎚️ معايرة الميكروفون</button>}
+          <button onClick={startGame} className="btn-primary">{t.play}</button>
+          {!IS_NATIVE && <button onClick={openCalibration} className="text-sm text-white font-bold underline">{t.micTest}</button>}
           {micErr && <p className="panel text-rose-700 text-sm text-center max-w-sm">{micErr}</p>}
-          {best > 0 && <p className="text-white font-bold">🏆 أفضل نتيجة: <b className="tabular-nums">{best}</b></p>}
+          {best > 0 && <p className="text-white font-bold">{t.best} <b className="tabular-nums">{best}</b></p>}
         </section>
       )}
 
@@ -475,15 +491,15 @@ export default function Game() {
       {phase === 'calibrate' && (
         <Calibration
           analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard}
-          sayWord={isEnglish ? 'cat, hat, bat' : 'قلب، كلب'}
-          engineLabel={DESKTOP ? 'المحرك: Whisper على الكمبيوتر' : engine === 'whisper'
-            ? `المحرك: Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}`
-            : `المحرك: محرك المتصفح${speech.local ? ' · على الجهاز ⚡' : ' · سحابي'} `}
+          words={CALIB_WORDS[ui]} lang={L.lang} t={t}
+          engineLabel={DESKTOP ? t.engineDesktop : engine === 'whisper'
+            ? t.engineWhisper(model.device === 'webgpu' ? 'WebGPU' : 'WASM')
+            : t.engineBrowserLabel(speech.local)}
           devices={devices} deviceId={deviceId}
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
           showCloudToggle={engine === 'browser'} cloud={cloud}
           onCloud={(v) => { setCloud(v); teardownMic(); void setupMic(deviceId, v, false); }}
-          switchLabel={DESKTOP ? '' : engine === 'whisper' ? 'جرّب محرك المتصفح' : 'جرّب Whisper AI (يعمل على جهازك)'}
+          switchLabel={DESKTOP ? '' : engine === 'whisper' ? t.tryBrowser : t.tryWhisper}
           onSwitchEngine={() => {
             teardownMic(); phaseRef.current = 'menu'; setPhase('menu');
             if (engine === 'whisper') { setSkipPreload(true); setEngine('browser'); } else { setSkipPreload(false); setEngine('whisper'); }
@@ -497,15 +513,15 @@ export default function Game() {
       {phase === 'playing' && board && (
         <section className="relative z-10 min-h-dvh flex flex-col p-3 sm:p-6">
           <header className="flex items-center justify-between">
-            <div className="hud" aria-label="المحاولات">{Array.from({ length: LIVES }).map((_, i) => <span key={i} className={`emoji ${i < stats.lives ? '' : 'opacity-25 grayscale'}`}>❤️</span>)}</div>
+            <div className="hud" aria-label={t.lives}>{Array.from({ length: LIVES }).map((_, i) => <span key={i} className={`emoji ${i < stats.lives ? '' : 'opacity-25 grayscale'}`}>❤️</span>)}</div>
             <div className="hud flex-col !py-1 text-center">
               <div className="text-2xl font-black tabular-nums leading-none">{stats.score}</div>
-              <div className="text-[11px] font-bold">المستوى {stats.level} · <span dir="ltr">{bpmFor(diff, stats.level)} BPM</span></div>
+              <div className="text-[11px] font-bold">{t.level} {stats.level} · <span dir="ltr">{bpmFor(diff, stats.level)} BPM</span></div>
             </div>
-            <button onClick={quit} className="hud" aria-label="خروج">✕</button>
+            <button onClick={quit} className="hud" aria-label={t.quit}>✕</button>
           </header>
 
-          <div className="flex justify-center gap-2 mt-4" dir="ltr" aria-label="الجولات">
+          <div className="flex justify-center gap-2 mt-4" dir="ltr" aria-label={t.rounds}>
             {Array.from({ length: ROUNDS_PER_LEVEL }).map((_, i) => (
               <div key={i} className={`w-9 h-9 rounded-full border-4 border-black grid place-items-center font-black ${i + 1 < stats.round ? 'bg-emerald-300' : i + 1 === stats.round ? 'bg-yellow-300 scale-110' : 'bg-white/60'}`}>{i + 1}</div>
             ))}
@@ -528,24 +544,24 @@ export default function Game() {
 
             <div className="min-h-[5.5rem] text-center">
               {step === 'intro' && <div key={count} className="title text-6xl animate-pop">{count}</div>}
-              {step === 'say' && <div className="title text-4xl animate-pop">قلها الآن! 🎤</div>}
-              {step === 'judging' && <div className="title text-2xl animate-pulse">نسمع نطقك…</div>}
+              {step === 'say' && <div className="title text-4xl animate-pop">{t.sayNow}</div>}
+              {step === 'judging' && <div className="title text-2xl animate-pulse">{t.listening}</div>}
               {step === 'result' && verdict && (
                 <div className="animate-pop">
-                  <div className={`title text-4xl ${verdict.pass ? 'text-yellow-300' : ''}`}>{verdict.count === TILES ? 'مثالي! 🔥' : verdict.pass ? 'عدّيتها! 👏' : 'لسانك تلخبط 😅'}</div>
+                  <div className={`title text-4xl ${verdict.pass ? 'text-yellow-300' : ''}`}>{verdict.count === TILES ? t.perfect : verdict.pass ? t.passed : t.failed}</div>
                   <div className="mt-1 font-bold text-white">
-                    النطق {verdict.count}/{TILES}{verdict.onBeat !== null && <> · على الإيقاع {verdict.onBeat}/{TILES}</>}
+                    {t.pronounced} {verdict.count}/{TILES}{verdict.onBeat !== null && <> · {t.onBeat} {verdict.onBeat}/{TILES}</>}
                   </div>
                 </div>
               )}
-              {step !== 'intro' && liveHeard && <p className="mt-1 text-white/90 text-sm" dir="auto">سمعنا: {liveHeard}</p>}
+              {step !== 'intro' && liveHeard && <p className="mt-1 text-white/90 text-sm" dir="auto">{t.heard} {liveHeard}</p>}
             </div>
           </div>
 
           <footer className="space-y-1">
             <Waveform analyser={analyser} level={micLevel} active={step === 'say'} getLevel={IS_NATIVE ? nativeLevel : undefined} />
             <div className="text-center text-xs text-white/80">
-              🎙️ {DESKTOP ? 'Whisper · على الكمبيوتر' : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? `الميكروفون يستمع${speech.local ? ' · على الجهاز ⚡' : ''}` : 'جاري تشغيل الميكروفون…'}
+              🎙️ {DESKTOP ? t.desktopMic : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? t.micListening(speech.local) : t.micStarting}
             </div>
             {env.debug && (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyTranscript(debugText, true); setDebugText(''); }}>
@@ -559,16 +575,16 @@ export default function Game() {
       {/* ---------- GAME OVER ---------- */}
       {phase === 'over' && (
         <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-5 text-center">
-          <h2 className="title text-5xl animate-pop">انتهت اللعبة!</h2>
-          {newRecord && <div className="animate-pop rounded-full bg-yellow-300 border-4 border-black px-4 py-1 font-black">🏆 رقم قياسي جديد!</div>}
+          <h2 className="title text-5xl animate-pop">{t.gameOver}</h2>
+          {newRecord && <div className="animate-pop rounded-full bg-yellow-300 border-4 border-black px-4 py-1 font-black">{t.newRecord}</div>}
           <div className="grid grid-cols-3 gap-3 w-full max-w-md">
-            <div className="stat"><div className="stat-n">{stats.score}</div><div className="stat-l">النقاط</div></div>
-            <div className="stat"><div className="stat-n">{stats.level}</div><div className="stat-l">المستوى</div></div>
-            <div className="stat"><div className="stat-n">{stats.bestPerfect}</div><div className="stat-l">جولات مثالية متتالية</div></div>
+            <div className="stat"><div className="stat-n">{stats.score}</div><div className="stat-l">{t.score}</div></div>
+            <div className="stat"><div className="stat-n">{stats.level}</div><div className="stat-l">{t.level}</div></div>
+            <div className="stat"><div className="stat-n">{stats.bestPerfect}</div><div className="stat-l">{t.perfectStreak}</div></div>
           </div>
           {missed.length > 0 && (
             <div className="panel w-full max-w-md space-y-3">
-              <p className="label">الكلمات التي لخبطتك · اضغط الصورة لتسمع النطق الصحيح 🔊</p>
+              <p className="label">{t.trickyWords}</p>
               {missed.slice(-3).map((cards, k) => (
                 <div key={k} className="flex justify-center gap-2" dir="ltr">
                   {cards.map((cd) => (
@@ -582,10 +598,10 @@ export default function Game() {
             </div>
           )}
           <div className="flex flex-wrap justify-center gap-3">
-            <button onClick={startGame} className="btn-primary">العب مرة أخرى ↻</button>
-            <button onClick={share} className="btn-secondary">تحدّ صديقك 📣</button>
-            <button onClick={() => { phaseRef.current = 'menu'; setPhase('menu'); }} className="btn-secondary">القائمة</button>
-            {!IS_NATIVE && <button onClick={openCalibration} className="btn-secondary">🎚️ المايك</button>}
+            <button onClick={startGame} className="btn-primary">{t.playAgain}</button>
+            <button onClick={share} className="btn-secondary">{t.challenge}</button>
+            <button onClick={() => { phaseRef.current = 'menu'; setPhase('menu'); }} className="btn-secondary">{t.menu}</button>
+            {!IS_NATIVE && <button onClick={openCalibration} className="btn-secondary">{t.mic}</button>}
           </div>
           {toast && <p className="panel font-bold text-emerald-700">{toast}</p>}
         </section>

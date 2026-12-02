@@ -7,6 +7,7 @@ export const WHISPER_MODELS = {
   /** ~40 MB and several times faster: used for English when there is no WebGPU adapter */
   enLite: { id: 'onnx-community/whisper-tiny.en', language: undefined as string | undefined },
   ar: { id: 'onnx-community/whisper-base', language: 'arabic' as string | undefined },
+  ko: { id: 'onnx-community/whisper-base', language: 'korean' as string | undefined },
 };
 export type ModelState = 'idle' | 'loading' | 'ready' | 'error';
 interface Info { state: ModelState; loaded: number; total: number; device: string; error: string }

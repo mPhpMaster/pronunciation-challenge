@@ -43,12 +43,30 @@ const AR: Card[][] = [
   [c('فيل', '🐘'), c('نخيل', '🌴'), c('منديل', '🧻')],
 ];
 
+// Korean: one-syllable rhymes and two-syllable pairs that differ by one sound
+const KO: Card[][] = [
+  [c('곰', '🐻'), c('공', '⚽'), c('콩', '🫘')],
+  [c('말', '🐴'), c('달', '🌙'), c('발', '🦶'), c('알', '🥚')],
+  [c('불', '🔥'), c('물', '💧'), c('풀', '🌿')],
+  [c('배', '🍐'), c('개', '🐶'), c('새', '🐦')],
+  [c('고래', '🐳'), c('노래', '🎵')],
+  [c('토끼', '🐰'), c('도끼', '🪓')],
+  [c('모자', '🧢'), c('피자', '🍕')],
+  [c('사과', '🍎'), c('사자', '🦁')],
+  [c('귤', '🍊'), c('굴', '🦪')],
+  [c('바다', '🌊'), c('바나나', '🍌')],
+  [c('차', '🚗'), c('자', '📏')],
+  [c('별', '⭐'), c('벌', '🐝'), c('뱀', '🐍')],
+];
+
 export const FAMILIES: Family[] = [
   ...EN.map((cards, i) => ({ id: `en-${i}`, lang: 'en-US', cards })),
   ...AR.map((cards, i) => ({ id: `ar-${i}`, lang: 'ar-SA', cards })),
+  ...KO.map((cards, i) => ({ id: `ko-${i}`, lang: 'ko-KR', cards })),
 ];
 
 export const LANGS = [
-  { lang: 'en-US', label: 'إنجليزي', badge: 'EN' },
-  { lang: 'ar-SA', label: 'عربي', badge: 'ع' },
+  { lang: 'en-US', label: 'English', badge: 'EN' },
+  { lang: 'ar-SA', label: 'العربية', badge: 'ع' },
+  { lang: 'ko-KR', label: '한국어', badge: '한' },
 ];
