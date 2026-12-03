@@ -57,6 +57,8 @@ export class BeatEngine {
 
   /** Continuous beat position (e.g. 12.37 = 37% through beat 12). */
   beatPosition(t = this.now) { return this.anchorBeat + (t - this.anchorTime) / this.beatSec; }
+  /** AudioContext time of a beat position (inverse of beatPosition). */
+  timeOfBeat(b: number) { return this.anchorTime + (b - this.anchorBeat) * this.beatSec; }
 
   setBpm(bpm: number) {
     const t = this.now;

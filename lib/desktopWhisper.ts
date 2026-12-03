@@ -4,7 +4,7 @@
 
 interface DesktopApi {
   ensure(lang: string): Promise<{ ok: boolean; error?: string }>;
-  transcribe(wav: ArrayBuffer, opts: { lang: string; prompt: string }): Promise<{ text: string; ms: number; gpu?: boolean; error?: string }>;
+  transcribe(wav: ArrayBuffer, opts: { lang: string; prompt: string; short?: boolean }): Promise<{ text: string; ms: number; gpu?: boolean; error?: string }>;
   log(line: string): void;
 }
 
@@ -60,7 +60,9 @@ export class DesktopWhisperWorker {
   postMessage(m: any) {
     if (m?.type !== 'transcribe' || !DESKTOP) return;
     const wav = encodeWav(m.audio as Float32Array);
-    DESKTOP.transcribe(wav, { lang: this.lang, prompt: this.prompt })
+    // a short clip (one beat, one color): a shorter encoder window makes it several times faster
+    const short = (m.audio as Float32Array).length < 16000 * 5;
+    DESKTOP.transcribe(wav, { lang: this.lang, prompt: this.prompt, short })
       .then((r) => {
         let text = (r.text || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
         const secs = m.audio.length / 16000;

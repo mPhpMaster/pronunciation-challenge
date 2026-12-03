@@ -7,7 +7,7 @@ export type TranscriptHandler = (text: string, isFinal: boolean) => void;
 const SR = 16000;
 const MAX_SEC = 12;
 const FRAME = 320; // 20 ms @16k
-const SILENCE_MS = 450;
+const SILENCE_MS = 320;
 const MIN_SPEECH_MS = 200;
 const PARTIAL_EVERY_MS = 300;
 
@@ -44,6 +44,11 @@ export class WhisperListener {
   /** Manual mode (rounds): just record; the game calls flush() when the round's 8 beats are over. */
   manual = false;
   private voicedMs = 0;
+  /** AudioContext time of buf[0] (set by nextWord), and samples dropped from the front since then. */
+  private t0 = 0;
+  private dropped = 0;
+  /** Per-beat results: called with the tile index and the text Whisper heard in that tile's window. */
+  onWindow: ((idx: number, text: string) => void) | null = null;
   /** performance.now() of the last voiced frame or partial result */
   lastActivity = 0;
   get busy() { return this.speaking || this.inflight; }
@@ -54,8 +59,13 @@ export class WhisperListener {
     this.onMsg = (e) => {
       const d = e.data;
       if (d.type !== 'result') return;
+      const parts = String(d.id).split(':');
+      const g = Number(parts[0]);
+      if (parts[1]?.startsWith('w')) { // a per-beat window, not the rolling transcript
+        if (g === this.gen && this.active) this.onWindow?.(Number(parts[1].slice(1)), String(d.text || ''));
+        return;
+      }
       this.inflight = false;
-      const [g] = String(d.id).split(':').map(Number);
       if (g !== this.gen || !this.active) return;
       if (!d.text) { if (d.final) this.onTranscript('', true); return; }
       this.lastActivity = performance.now();
@@ -92,6 +102,7 @@ export class WhisperListener {
   /** Forget audio of the previous word. */
   nextWord() {
     this.voicedMs = 0;
+    this.t0 = this.ctx.currentTime; this.dropped = 0;
     this.gen++; this.len = 0; this.speaking = false; this.speechMs = 0; this.silenceMs = 0; this.speechStart = -1;
   }
 
@@ -119,7 +130,7 @@ export class WhisperListener {
     // append to ring (keep the last MAX_SEC seconds)
     if (this.len + f.length > this.buf.length) {
       const drop = this.len + f.length - this.buf.length;
-      this.buf.copyWithin(0, drop, this.len); this.len -= drop;
+      this.buf.copyWithin(0, drop, this.len); this.len -= drop; this.dropped += drop;
       if (this.speechStart >= 0) this.speechStart = Math.max(0, this.speechStart - drop);
     }
     this.buf.set(f, this.len); this.len += f.length;
@@ -163,6 +174,26 @@ export class WhisperListener {
     const audio = this.buf.slice(0, this.len);
     this.inflight = true;
     this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
+  }
+
+  /**
+   * Transcribe one tile on its own: the audio between two AudioContext times. Judging each beat
+   * separately is stricter (the recognizer cannot complete a pattern from the other words) and
+   * faster (results arrive while the round is still running). A window without voice is a miss
+   * at once, with no request.
+   */
+  sendWindow(idx: number, from: number, to: number, coreFrom = from, coreTo = to) {
+    const at = (t: number) => Math.max(0, Math.min(this.len, Math.round((t - this.t0) * SR) - this.dropped));
+    const s0 = at(from), s1 = at(to), c0 = at(coreFrom), c1 = at(coreTo);
+    const thr = this.threshold ?? Math.max(0.012, this.noise * 2.8);
+    let voiced = 0;
+    for (let i = c0; i + FRAME <= c1; i += FRAME) {
+      let e = 0; for (let k = i; k < i + FRAME; k++) e += this.buf[k] * this.buf[k];
+      if (Math.sqrt(e / FRAME) > thr) voiced++;
+    }
+    if (s1 - s0 < SR * 0.2 || voiced < 3) { this.onWindow?.(idx, ''); return; } // under 60 ms of voice: nothing said
+    const audio = this.buf.slice(s0, s1);
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:w${idx}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
   }
 
   private send(final: boolean) {

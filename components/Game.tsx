@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BeatEngine } from '../lib/audio';
 import {
-  INTRO_BEATS, IN_APP_BROWSER, LIVES, PASS_TILES, ROUNDS_PER_LEVEL, TILES, bpmFor, judge, makeFamilyPicker, makeRound, roundPoints,
+  INTRO_BEATS, IN_APP_BROWSER, cardsHeard, LIVES, PASS_TILES, ROUNDS_PER_LEVEL, TILES, bpmFor, judge, makeFamilyPicker, makeRound, roundPoints,
   type Card, type Difficulty,
 } from '../lib/game';
 import { FAMILIES, LANGS, RUNNER_COLORS } from '../lib/sets';
@@ -48,6 +48,22 @@ function speak(text: string, lang: string) {
   const v = speechSynthesis.getVoices().find((x) => x.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
   if (v) u.voice = v;
   speechSynthesis.speak(u);
+}
+
+/** Windows app per-beat judging: tile i is right only if its own window names the tile's word. */
+function windowHits(b: { seq: number[]; cards: Card[] }, win: (string | null)[], lang: string): boolean[] {
+  return b.seq.map((ci, i) => !!win[i] && cardsHeard(win[i]!, b.cards, lang).includes(ci));
+}
+
+/** Send each tile's audio as soon as its beat (plus a short tail) is over. */
+function sendWindows(eng: BeatEngine, r: { startBeat: number; sent: boolean[] }, rel: number, listener: WhisperListener | null) {
+  if (!listener) return;
+  for (let i = 0; i < TILES; i++) {
+    if (r.sent[i] || rel < INTRO_BEATS + i + 1.2) continue;
+    r.sent[i] = true;
+    const beat = r.startBeat + INTRO_BEATS + i;
+    listener.sendWindow(i, eng.timeOfBeat(beat - 0.15), eng.timeOfBeat(beat + 1.15), eng.timeOfBeat(beat), eng.timeOfBeat(beat + 1));
+  }
 }
 
 export default function Game() {
@@ -118,6 +134,8 @@ export default function Game() {
   const rt = useRef({
     startBeat: 0, step: 'intro' as Step, finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false,
     spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, buf: null as Float32Array | null, lastActive: -2, lastCount: -1,
+    /** Windows app: each tile is transcribed on its own (null = not back yet) */
+    winMode: false, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false),
   });
 
   // ---- environment checks (client only) ----
@@ -187,6 +205,18 @@ export default function Game() {
     setHits(judge(bestText, b.seq, b.cards, langRef.current).hits);
   }, []);
 
+  /** Windows app: one tile's own transcript came back. The tile counts only if its word is in it. */
+  const handleWindow = useCallback((idx: number, text: string) => {
+    const b = boardRef.current, r = rt.current;
+    if (!b || r.done || !r.winMode || phaseRef.current !== 'playing') return;
+    r.win[idx] = text;
+    const hits = windowHits(b, r.win, langRef.current);
+    r.bestCount = hits.filter(Boolean).length;
+    r.best = r.win.map((w) => w || '·').join(' ');
+    setHits(hits);
+    setLiveHeard(r.win.filter((w) => w !== null).map((w) => w || '…').join(' '));
+  }, []);
+
   const handleTranscript = useCallback((text: string, isFinal: boolean) => {
     if (phaseRef.current === 'calibrate') { if (text) setCalibHeard(text.split(' | ')[0]); return; }
     if (phaseRef.current === 'runner') { runnerListen.current?.(text, isFinal); return; }
@@ -203,7 +233,10 @@ export default function Game() {
     const cards = cardsRef.current;
     const b: Board = { cards, seq: makeRound(cards.length, s.round), labels: s.round === 1, key: Date.now() };
     boardRef.current = b; setBoard(b);
-    rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1 };
+    const winMode = !!DESKTOP && engineKindRef.current === 'whisper' && !!listenerRef.current;
+    rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1,
+      winMode, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false) };
+    if (listenerRef.current) listenerRef.current.onWindow = handleWindow;
     setStep('intro'); setCount(INTRO_BEATS); setActive(-1); setHits([]); setVerdict(null); setLiveHeard('');
     speech.nextWord(); listenerRef.current?.nextWord();
     // tell Whisper which words this round is about, so it does not drift to other words
@@ -236,7 +269,8 @@ export default function Game() {
   const finalize = useCallback((rel: number) => {
     const b = boardRef.current!, r = rt.current, eng = engineRef.current!;
     r.done = true; r.step = 'result'; eng.accent = false;
-    const j = judge(r.best, b.seq, b.cards, langRef.current);
+    const j = r.winMode ? (() => { const hits = windowHits(b, r.win, langRef.current); return { hits, count: hits.filter(Boolean).length }; })()
+      : judge(r.best, b.seq, b.cards, langRef.current);
     const pass = j.count >= PASS_TILES[diffRef.current];
     const onBeat = analyserRef.current ? r.spoke.filter(Boolean).length : null;
     const prev = statsRef.current;
@@ -293,9 +327,17 @@ export default function Game() {
             if (!r.buf || r.buf.length !== an.fftSize) r.buf = new Float32Array(an.fftSize);
             if (rmsOf(an, r.buf) > calibRef.current) r.spoke[Math.min(TILES - 1, Math.max(0, Math.floor(rel - INTRO_BEATS + 0.2)))] = true;
           }
+          if (r.winMode) sendWindows(eng, r, rel, listenerRef.current);
         } else {
           if (r.step !== 'judging') { r.step = 'judging'; setStep('judging'); setActive(-1); eng.accent = false; }
           const whisper = engineKindRef.current === 'whisper';
+          if (r.winMode) {
+            sendWindows(eng, r, rel, listenerRef.current);
+            // every tile back (or 3 s past the last one for a stuck request): judge now
+            if (r.win.every((w) => w !== null) || rel > sayEnd + 3 / eng.beatSec) finalize(rel);
+            raf = requestAnimationFrame(loop);
+            return;
+          }
           // close the recording a moment after the last beat, then judge on the final transcript
           if (!r.flushed && rel > sayEnd + 0.4) {
             r.flushed = true; r.gotFinal = false;

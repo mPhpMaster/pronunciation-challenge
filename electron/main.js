@@ -159,6 +159,9 @@ async function transcribe(wav, opts, retried = false) {
   form.append('temperature_inc', '0');
   form.append('language', lang);
   if (opts?.prompt) form.append('prompt', opts.prompt);
+  form.append('no_timestamps', 'true');
+  // a single beat (about 1 s): encode ~7 s instead of the full 30 s window, much faster on the CPU
+  if (opts?.short) form.append('audio_ctx', '384');
   try {
     const res = await fetch(`http://127.0.0.1:${s.port}/inference`, { method: 'POST', body: form });
     const body = await res.text();

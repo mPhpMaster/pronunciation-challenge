@@ -78,7 +78,7 @@ export function classify(token: string, cards: Card[], lang: string): number {
   if (t.length < 5) return -1;
   const sims = cards.map((c) => similarity(t, normalize(c.word, lang)));
   const best = Math.max(...sims);
-  if (best < 0.75 || sims.filter((s) => s === best).length > 1) return -1;
+  if (best < 0.85 || sims.filter((s) => s === best).length > 1) return -1;
   return sims.indexOf(best);
 }
 
