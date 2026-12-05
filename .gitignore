@@ -6,3 +6,6 @@ pron-dist/
 pron-cache/
 dist-electron/
 *.whl
+public/ort
+whisper/
+whisper-gpu/
