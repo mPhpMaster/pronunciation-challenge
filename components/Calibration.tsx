@@ -10,6 +10,19 @@ import type { Strings } from '../lib/i18n';
 
 type Step = 'silence' | 'speak' | 'done';
 
+/** Verdict on the last thing said in the mic test. */
+export interface CalibResult {
+  key: number;
+  /** it was one of the shown words */
+  ok: boolean;
+  /** the word it was (or sounded closest to / the text heard) */
+  said: string;
+  /** match with each shown word, 0-100 */
+  scores: number[];
+  /** `said` is the recognizer's written text (browser), not a closest-sounding word */
+  exact: boolean;
+}
+
 export default function Calibration(props: {
   t: Strings;
   lang: string;
@@ -23,6 +36,7 @@ export default function Calibration(props: {
   onGain: (g: number) => void;
   gain: number;
   heard: string;
+  result: CalibResult | null;
   engineLabel: string;
   devices: MediaDeviceInfo[];
   deviceId: string;
@@ -85,10 +99,13 @@ export default function Calibration(props: {
   const [got, setGot] = useState<boolean[]>([]);
   useEffect(() => { setGot(words.map(() => false)); }, [words]);
   useEffect(() => {
-    if (!props.heard) return;
-    const found = cardsHeard(props.heard, words, props.lang);
+    const r = props.result;
+    if (!r?.ok) return;
+    const found = cardsHeard(r.said, words, props.lang);
     if (found.length) setGot((g) => words.map((_, i) => !!g[i] || found.includes(i)));
-  }, [props.heard, words, props.lang]);
+  }, [props.result, words, props.lang]);
+  const res = props.result && props.result.scores.length === words.length ? props.result : null;
+  const bestScore = res ? Math.max(...res.scores) : 0;
   const allGot = got.length > 0 && got.every(Boolean);
 
   const heardOk = props.heard.trim().length > 0;
@@ -117,9 +134,16 @@ export default function Calibration(props: {
               <div key={w.word} data-word={w.word} className={`tile w-20 h-20 sm:w-24 sm:h-24 ${got[i] ? 'tile-hit' : ''}`}>
                 <span className="emoji text-3xl sm:text-4xl leading-none">{w.emoji}</span>
                 <span className="mt-1 text-sm sm:text-base font-medium" dir="auto">{w.word}</span>
+                {res && <span className={`text-[11px] tabular-nums ${res.scores[i] >= 60 ? 'text-[var(--ok)]' : 'muted'}`}>{t.calErr(100 - res.scores[i])}</span>}
               </div>
             ))}
           </div>
+          {res && (
+            <p key={res.key} data-testid="calib-result" className={`animate-fade text-lg font-semibold ${res.ok ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>
+              {res.ok ? <>✓ {t.calRight} <b>{res.said}</b> · {t.calErr(100 - bestScore)}</>
+                : <>✗ {t.calWrong} · {res.exact ? t.calHeardText(res.said) : t.calClosest(res.said)} · {t.calErr(100 - bestScore)}</>}
+            </p>
+          )}
           <button onClick={props.onOtherWords} className="btn-link"><Rotate size={14} />{t.calOther}</button>
         </div>
       )}

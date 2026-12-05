@@ -8,6 +8,7 @@ import {
 import { FAMILIES, LANG } from '../lib/sets';
 import ColorRunner, { RunnerColorReport, RunnerSummary, RunnerTable, type RunnerResult, type RunnerRow } from './ColorRunner';
 import { t, type Strings } from '../lib/i18n';
+import pkg from '../package.json';
 import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
 import { DESKTOP, PronWorker, pronAcc, pronTop, type PronDetail } from '../lib/pron';
 import { normalize, similarity } from '../lib/matcher.mjs';
@@ -15,7 +16,7 @@ import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } f
 import { MicListener } from '../lib/micListener';
 import { loadCalib, rmsOf, saveCalib } from '../lib/calibration';
 import Waveform from './Waveform';
-import Calibration from './Calibration';
+import Calibration, { type CalibResult } from './Calibration';
 import Metro from './Metro';
 import { Heart, Mic, Play, Rotate, Share, Trophy, Volume, X } from './Icons';
 
@@ -106,10 +107,14 @@ export default function Game() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cloud, setCloud] = useState(false);
   const [calibHeard, setCalibHeard] = useState('');
+  /** mic test: verdict on the last thing the player said */
+  const [calibResult, setCalibResult] = useState<CalibResult | null>(null);
+  const calibWordsRef = useRef<Card[]>([]);
   const [calibWords, setCalibWords] = useState<Card[]>(() => pickCalibWords());
   /** "Don't read" result, for its report on the game-over screen */
   const [runner, setRunner] = useState<RunnerResult | null>(null);
 
+  calibWordsRef.current = calibWords;
   const engineRef = useRef<BeatEngine | null>(null);
   const phaseRef = useRef<Phase>('menu');
   const statsRef = useRef<Stats>(fresh());
@@ -203,7 +208,23 @@ export default function Game() {
   }, []);
 
   const handleTranscript = useCallback((text: string, isFinal: boolean, detail?: PronDetail) => {
-    if (phaseRef.current === 'calibrate') { if (text) setCalibHeard(text.split(' | ')[0]); return; }
+    if (phaseRef.current === 'calibrate') {
+      const first = text.split(' | ')[0];
+      if (first) setCalibHeard(first);
+      if (!isFinal) return;
+      const words = calibWordsRef.current.map((c) => c.word);
+      if (detail?.match?.post && detail.words.length === words.length) {
+        // Pronunciada: how well the sounds fit each of the shown words
+        const m = detail.match, top = pronTop(m);
+        if ((m.voiced ?? 0) < 2) return; // no voice in the clip
+        setCalibResult({ key: Date.now(), ok: !!first, said: first || words[top], scores: words.map((_, i) => pronAcc(m, i)), exact: false });
+      } else if (first) {
+        // browser recognizer: only the written text is known
+        const found = cardsHeard(first, calibWordsRef.current, LANG);
+        setCalibResult({ key: Date.now(), ok: found.length > 0, said: found.length ? words[found[found.length - 1]] : first, scores: words.map((w) => textAcc(first, w)), exact: true });
+      }
+      return;
+    }
     if (phaseRef.current === 'runner') { runnerListen.current?.(text, isFinal, detail); return; }
     if (phaseRef.current !== 'playing') return;
     applyTranscript(text, isFinal);
@@ -434,7 +455,7 @@ export default function Game() {
   }, [endGame]);
 
   const openCalibration = useCallback(async () => {
-    setMicErr(''); setNewRecord(false); setCalibHeard('');
+    setMicErr(''); setNewRecord(false); setCalibHeard(''); setCalibResult(null);
     teardownMic();
     if (!(await setupMic(deviceId, cloud, false))) return;
     phaseRef.current = 'calibrate'; setPhase('calibrate');
@@ -450,7 +471,7 @@ export default function Game() {
 
   const finishCalibration = useCallback(() => {
     saveCalib({ threshold: calibRef.current, gain: gainRef.current, deviceId, cloud });
-    setCalibHeard('');
+    setCalibHeard(''); setCalibResult(null);
     if (listenerRef.current) listenerRef.current.manual = !trickRef.current;
     beginGame(); // mic and recognizer are already running
   }, [beginGame, deviceId, cloud]);
@@ -533,6 +554,9 @@ export default function Game() {
           {!IS_NATIVE && <button onClick={openCalibration} className="btn-link"><Mic size={15} />{t.calibrateLink}</button>}
           {micErr && <p className="panel text-[var(--bad)] text-sm text-center max-w-sm">{micErr}</p>}
           {best > 0 && <p className="muted inline-flex items-center gap-1.5"><Trophy size={15} />{t.bestScore} <b className="tabular-nums text-[var(--text)] font-semibold">{best}</b></p>}
+          <p className="text-xs muted text-center max-w-sm" data-testid="engine-line">
+            v{pkg.version} · {DESKTOP ? t.engineDesktop : <>{t.engineWeb} <a className="underline" href="https://github.com/mPhpMaster/pronunciation-challenge/releases/latest" target="_blank" rel="noreferrer">{t.getWindowsApp}</a></>}
+          </p>
         </section>
       )}
 
@@ -540,8 +564,8 @@ export default function Game() {
       {phase === 'calibrate' && (
         <Calibration
           t={t} lang={LANG} words={calibWords}
-          onOtherWords={() => { const w = pickCalibWords(calibWords); setCalibWords(w); setCalibHeard(''); if (pronRef.current) pronRef.current.words = w.map((c) => c.word); }}
-          analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard}
+          onOtherWords={() => { const w = pickCalibWords(calibWords); setCalibWords(w); setCalibHeard(''); setCalibResult(null); if (pronRef.current) pronRef.current.words = w.map((c) => c.word); }}
+          analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard} result={calibResult}
           engineLabel={DESKTOP ? t.engineDesktop : t.engineBrowser(speech.local)}
           devices={devices} deviceId={deviceId}
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
