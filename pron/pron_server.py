@@ -59,6 +59,8 @@ def match_words(lang: str, wav: np.ndarray, words: list[str]) -> dict:
     tab = emission_table(lpa)
     V = tab.shape[1] - 2
     free = float(tab[:, :V + 1].max(axis=1).sum())
+    # frames where the model hears a sound rather than a pause: silence and hum give (almost) none
+    voiced = int((tab[:, :V].max(axis=1) > tab[:, V]).sum())
     L = []
     for w in words:
         lat = _lattice(lang, w)
@@ -71,7 +73,7 @@ def match_words(lang: str, wav: np.ndarray, words: list[str]) -> dict:
         e = np.where(finite, np.exp(L - m), 0.0)
         post = e / e.sum()
     gap = [round((free - x) / max(T, 1), 3) if np.isfinite(x) else 99.0 for x in L]
-    return {"post": [round(float(p), 4) for p in post], "gap": gap, "frames": T}
+    return {"post": [round(float(p), 4) for p in post], "gap": gap, "frames": T, "voiced": voiced}
 
 
 class Handler(BaseHTTPRequestHandler):

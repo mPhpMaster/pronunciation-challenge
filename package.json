@@ -1,6 +1,6 @@
 {
   "name": "pronunciation-challenge",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -57,6 +57,10 @@
       {
         "from": "whisper-gpu",
         "to": "whisper-gpu"
+      },
+      {
+        "from": "pron-dist",
+        "to": "pron"
       }
     ],
     "win": {

@@ -9,7 +9,7 @@ import { FAMILIES, LANGS, RUNNER_COLORS } from '../lib/sets';
 import ColorRunner, { type RunnerResult } from './ColorRunner';
 import { STRINGS } from '../lib/i18n';
 import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
-import { DESKTOP, DesktopWhisperWorker } from '../lib/desktopWhisper';
+import { DESKTOP, DesktopWhisperWorker, PRON_LANGS, pronPick } from '../lib/desktopWhisper';
 import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
 import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
 import { WhisperListener } from '../lib/whisperListener';
@@ -217,6 +217,25 @@ export default function Game() {
     setLiveHeard(r.win.filter((w) => w !== null).map((w) => w || '…').join(' '));
   }, []);
 
+  /**
+   * Windows app, English and Korean: one beat's audio goes to the pronunciation checker, which
+   * compares the sounds with each word of the round (cat / hat / bat). Whisper only if it fails.
+   */
+  const handleWindowAudio = useCallback((idx: number, audio: Float32Array) => {
+    const b = boardRef.current, listener = listenerRef.current;
+    const lang = PRON_LANGS[langRef.current];
+    const api = DESKTOP;
+    if (!b || !lang || !api?.pronMatch) { listener?.transcribeWindow(idx, audio); return; }
+    const key = b.key, words = b.cards.map((c) => c.word);
+    api.pronMatch(audio, lang, words).then((m) => {
+      if (boardRef.current?.key !== key) return;
+      if (m.error) { api.log(`pron error ${m.error}: using Whisper`); listener?.transcribeWindow(idx, audio); return; }
+      const said = pronPick(words, m);
+      api.log(`pron tile ${idx} want "${words[b.seq[idx]]}" -> "${said}" post ${m.post?.join(',')} gap ${m.gap?.join(',')} voiced ${m.voiced} (${m.ms} ms)`);
+      handleWindow(idx, said);
+    }).catch((e) => { api.log('pron failed ' + e); listener?.transcribeWindow(idx, audio); });
+  }, [handleWindow]);
+
   const handleTranscript = useCallback((text: string, isFinal: boolean) => {
     if (phaseRef.current === 'calibrate') { if (text) setCalibHeard(text.split(' | ')[0]); return; }
     if (phaseRef.current === 'runner') { runnerListen.current?.(text, isFinal); return; }
@@ -236,7 +255,10 @@ export default function Game() {
     const winMode = !!DESKTOP && engineKindRef.current === 'whisper' && !!listenerRef.current;
     rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1,
       winMode, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false) };
-    if (listenerRef.current) listenerRef.current.onWindow = handleWindow;
+    if (listenerRef.current) {
+      listenerRef.current.onWindow = handleWindow;
+      listenerRef.current.onWindowAudio = winMode && PRON_LANGS[langRef.current] && DESKTOP?.pronMatch ? handleWindowAudio : null;
+    }
     setStep('intro'); setCount(INTRO_BEATS); setActive(-1); setHits([]); setVerdict(null); setLiveHeard('');
     speech.nextWord(); listenerRef.current?.nextWord();
     // tell Whisper which words this round is about, so it does not drift to other words

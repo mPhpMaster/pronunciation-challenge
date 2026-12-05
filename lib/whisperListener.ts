@@ -49,6 +49,8 @@ export class WhisperListener {
   private dropped = 0;
   /** Per-beat results: called with the tile index and the text Whisper heard in that tile's window. */
   onWindow: ((idx: number, text: string) => void) | null = null;
+  /** When set, a voiced beat window's audio goes here instead of to Whisper (pronunciation checker). */
+  onWindowAudio: ((idx: number, audio: Float32Array) => void) | null = null;
   /** performance.now() of the last voiced frame or partial result */
   lastActivity = 0;
   get busy() { return this.speaking || this.inflight; }
@@ -193,6 +195,12 @@ export class WhisperListener {
     }
     if (s1 - s0 < SR * 0.2 || voiced < 3) { this.onWindow?.(idx, ''); return; } // under 60 ms of voice: nothing said
     const audio = this.buf.slice(s0, s1);
+    if (this.onWindowAudio) { this.onWindowAudio(idx, audio); return; }
+    this.transcribeWindow(idx, audio);
+  }
+
+  /** Ask Whisper for one window's text (also the fallback when the pronunciation checker fails). */
+  transcribeWindow(idx: number, audio: Float32Array) {
     this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:w${idx}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
   }
 

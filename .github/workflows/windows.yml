@@ -114,6 +114,39 @@ jobs:
             if ($prompted -notmatch '"text"') { throw "$dir returned no transcription" }
           }
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Pronunciation checker (Pronunciada, pron/pron_server.py) as a standalone exe with its model,
+      # so it works offline on the player's PC. English and Korean; Arabic stays on Whisper.
+      - name: Build pronunciation checker
+        shell: bash
+        env:
+          PRONUNCIADA_CACHE: ${{ github.workspace }}/pron-cache
+        run: |
+          pip install -q -r pron/requirements.txt pyinstaller
+          python -c "import sys; sys.path.insert(0, 'pron'); import pron_server as p; p.warm('en'); p.warm('ko'); print('model cached')"
+          pyinstaller --noconfirm --log-level WARN --onedir --name pron-server \
+            --collect-all pronunciada --collect-all onnxruntime --collect-all kaldi_native_fbank \
+            --collect-all soundfile --collect-all _soundfile_data pron/pron_server.py
+          mkdir -p pron-dist
+          cp -r dist/pron-server/* pron-dist/
+          cp -r pron-cache pron-dist/cache
+          du -sh pron-dist pron-dist/cache
+
+      - name: Smoke test pronunciation checker
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          foreach ($w in 'hat', 'cat', 'rock', 'clock', 'tree', 'key') {
+            $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
+            $tts.SetOutputToWaveFile("$PWD\w-$w.wav", $fmt); $tts.Speak($w); $tts.Dispose()
+          }
+          python pron/smoke.py pron-dist/pron-server.exe "w-hat.wav=en:hat|cat|bat|rat" "w-cat.wav=en:cat|hat|bat|rat" "w-rock.wav=en:rock|clock|sock|lock" "w-clock.wav=en:clock|rock|sock|lock" "w-tree.wav=en:tree|bee|key|tea" "w-key.wav=en:key|bee|tree|tea"
+          if ($LASTEXITCODE) { throw "pronunciation checker smoke test failed" }
+
       - name: Package installer
         shell: bash
         run: npx electron-builder --win --publish never
@@ -132,4 +165,4 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag already exists"; exit 0; fi
           gh release create "$tag" dist-electron/*.exe --target "$GITHUB_SHA" \
             --title "Pronunciation Challenge $tag (Windows)" \
-            --notes "برنامج ويندوز للعبة. حمّل PronunciationChallenge-Setup.exe وشغّله. ويندوز بيحذّرك لأن البرنامج غير موقّع: اضغط More info ثم Run anyway. التعرف على الكلام يشتغل على الكمبيوتر نفسه (whisper.cpp)."
+            --notes "برنامج ويندوز للعبة. حمّل PronunciationChallenge-Setup.exe وشغّله. ويندوز بيحذّرك لأن البرنامج غير موقّع: اضغط More info ثم Run anyway. التعرف على الكلام يشتغل على الكمبيوتر نفسه: Pronunciada يفحص النطق بالإنجليزي والكوري، وwhisper.cpp للعربي."

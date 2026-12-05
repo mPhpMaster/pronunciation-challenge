@@ -181,6 +181,60 @@ async function transcribe(wav, opts, retried = false) {
   }
 }
 
+// ---- pronunciation checker (pron/pron-server.exe, Pronunciada) ----
+// Hears the sounds of one beat and says which of the round's look-alike words they fit.
+// English and Korean only; if it is missing or fails, the game falls back to Whisper.
+const PRON = path.join(ROOT, 'pron');
+const PRON_EXE = path.join(PRON, process.platform === 'win32' ? 'pron-server.exe' : 'pron-server');
+let pron = null; // { proc, port, ready: Promise<boolean> }
+
+function startPron() {
+  if (pron) return pron.ready;
+  if (!fs.existsSync(PRON_EXE)) { log('pronunciation checker not found: ' + PRON_EXE); pron = { ready: Promise.resolve(false) }; return pron.ready; }
+  const p = { proc: null, port: 0, ready: null };
+  pron = p;
+  p.ready = (async () => {
+    p.port = await freePort();
+    let exited = false;
+    log(`starting pronunciation checker on ${p.port}`);
+    const env = { ...process.env, PRONUNCIADA_CACHE: path.join(PRON, 'cache'), OMP_NUM_THREADS: '4' };
+    const proc = spawn(PRON_EXE, [String(p.port)], { cwd: PRON, windowsHide: true, env });
+    p.proc = proc;
+    proc.stderr.on('data', (d) => log('pron: ' + String(d).trim().slice(0, 300)));
+    proc.stdout.on('data', (d) => log('pron: ' + String(d).trim().slice(0, 300)));
+    proc.on('error', (e) => { exited = true; log('pronunciation checker failed to start ' + e); });
+    proc.on('exit', (code) => { exited = true; log('pronunciation checker exited ' + code); if (pron === p) pron = { ready: Promise.resolve(false) }; });
+    // loading the model and both languages takes a few seconds on the first start
+    const until = Date.now() + 90000;
+    while (!exited && Date.now() < until) {
+      try { const r = await fetch(`http://127.0.0.1:${p.port}/health`); if (r.ok) { log('pronunciation checker ready'); return true; } } catch { /* not yet */ }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    log('pronunciation checker did not come up');
+    return false;
+  })();
+  return p.ready;
+}
+
+async function pronMatch(audio, lang, words) {
+  const t0 = Date.now();
+  if (!(await startPron()) || !pron?.port) return { error: 'no-checker' };
+  try {
+    const f32 = audio instanceof Float32Array ? audio : new Float32Array(audio);
+    const q = `lang=${encodeURIComponent(lang)}&words=${encodeURIComponent(words.join('|'))}`;
+    const res = await fetch(`http://127.0.0.1:${pron.port}/score?${q}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+      body: Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength),
+    });
+    const out = await res.json();
+    if (!res.ok) return { error: out.error || `http ${res.status}` };
+    out.ms = Date.now() - t0;
+    return out;
+  } catch (e) { return { error: String(e) }; }
+}
+
+function stopPron() { const p = pron; pron = null; if (p?.proc && !p.proc.killed) { try { p.proc.kill(); } catch { /* ignore */ } } }
+
 // ---- serve the game from out/ on app://game (Next.js uses absolute /_next/ paths) ----
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
@@ -215,11 +269,13 @@ app.whenReady().then(() => {
 
   ipcMain.handle('whisper:ensure', (_e, lang) => ensureServer(lang));
   ipcMain.handle('whisper:transcribe', (_e, wav, opts) => transcribe(wav, opts));
+  ipcMain.handle('pron:match', (_e, audio, lang, words) => pronMatch(audio, lang, words));
   ipcMain.on('log', (_e, line) => log('game: ' + line));
 
   createWindow();
   ensureServer('en'); // warm up while the menu is showing
+  startPron();
 });
 
-app.on('window-all-closed', () => { stopServer(); app.quit(); });
-app.on('before-quit', stopServer);
+app.on('window-all-closed', () => { stopServer(); stopPron(); app.quit(); });
+app.on('before-quit', () => { stopServer(); stopPron(); });

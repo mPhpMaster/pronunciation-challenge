@@ -6,6 +6,26 @@ interface DesktopApi {
   ensure(lang: string): Promise<{ ok: boolean; error?: string }>;
   transcribe(wav: ArrayBuffer, opts: { lang: string; prompt: string; short?: boolean }): Promise<{ text: string; ms: number; gpu?: boolean; error?: string }>;
   log(line: string): void;
+  /** Pronunciation checker (Pronunciada), Windows app 1.7+: which of `words` the clip sounds like. */
+  pronMatch?(audio: Float32Array, lang: string, words: string[]): Promise<PronMatch>;
+}
+
+export interface PronMatch { post?: number[]; gap?: number[]; voiced?: number; ms?: number; error?: string }
+
+/** Languages the pronunciation checker knows (it has no Arabic: Arabic stays on Whisper). */
+export const PRON_LANGS: Record<string, string> = { 'en-US': 'en', 'ko-KR': 'ko' };
+
+/**
+ * The word the player said, or '' for none: the best-fitting word of the round must clearly beat
+ * the others (post) and fit the sounds that were heard (gap), with some voice in the clip.
+ * Thresholds from pron/eval.py: the said word's gap is under 0.12 for 90% of clips.
+ */
+export function pronPick(words: string[], m: PronMatch): string {
+  if (!m.post || !m.gap || m.post.length !== words.length) return '';
+  let best = 0;
+  for (let i = 1; i < words.length; i++) if (m.post[i] > m.post[best]) best = i;
+  if ((m.voiced ?? 0) < 2 || m.post[best] < 0.55 || m.gap[best] > 0.2) return '';
+  return words[best];
 }
 
 export const DESKTOP: DesktopApi | null = typeof window !== 'undefined' ? ((window as any).desktop ?? null) : null;
