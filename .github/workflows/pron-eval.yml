@@ -1,0 +1,22 @@
+name: Pronunciation checker eval
+
+on:
+  push:
+    branches: [pronunciada]
+    paths: ['pron/**', 'lib/sets.ts', '.github/workflows/pron-eval.yml']
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q espeak-ng
+          pip install -q -r pron/requirements.txt
+      - name: Score synthetic words
+        run: python pron/eval.py
