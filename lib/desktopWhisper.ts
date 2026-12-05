@@ -24,7 +24,7 @@ export function pronPick(words: string[], m: PronMatch): string {
   if (!m.post || !m.gap || m.post.length !== words.length) return '';
   let best = 0;
   for (let i = 1; i < words.length; i++) if (m.post[i] > m.post[best]) best = i;
-  if ((m.voiced ?? 0) < 2 || m.post[best] < 0.55 || m.gap[best] > 0.2) return '';
+  if ((m.voiced ?? 0) < 2 || m.post[best] < 0.75 || m.gap[best] > 0.2) return '';
   return words[best];
 }
 

@@ -111,6 +111,12 @@ class Handler(BaseHTTPRequestHandler):
         out["ms"] = round((time.perf_counter() - t0) * 1000)
         self._send(200, out)
 
+    def handle(self):  # a client that hung up early (health checks while loading) is not an error
+        try:
+            super().handle()
+        except (ConnectionError, OSError):
+            pass
+
     def log_message(self, fmt, *args):  # keep the app log short
         pass
 
