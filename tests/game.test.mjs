@@ -4,5 +4,5 @@ import assert from 'node:assert/strict';
 import { normalize } from '../lib/matcher.mjs';
 test('normalize keeps rhymes distinct', () => {
   assert.notEqual(normalize('cat'), normalize('hat'));
-  assert.equal(normalize('قطه', 'ar'), normalize('قطة', 'ar'));
+  assert.equal(normalize('Cat!'), normalize('cat'));
 });

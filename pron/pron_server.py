@@ -3,11 +3,12 @@
 Uses Pronunciada (https://github.com/moglearn/pronunciada, Apache-2.0; ZIPA model CC BY 4.0):
 it hears the *sounds* in a clip and gives, for a given word, the probability that a human rater
 would accept the clip as that word. The game sends one beat of audio and the round's look-alike
-words (cat, hat, bat, rat) and gets one probability per word back.
+words (cat, hat, bat, rat), or the color names in "Don't read", and gets back how well
+the clip fits each of them.
 
 POST /score?lang=en&words=cat|hat|bat   body: float32 little-endian mono samples at 16 kHz
   -> {"post": [0.91, 0.06, 0.03], "gap": [0.21, 0.35, 0.40], "frames": 60, "ms": 41}
-GET  /health -> {"ok": true, "langs": ["en", "ko"]}
+GET  /health -> {"ok": true, "langs": ["en"]}
 """
 import json
 import sys
@@ -18,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import numpy as np
 from pronunciada import Scorer
 
-LANGS = ("en", "ko")
+LANGS = ("en",)
 _scorers: dict = {}
 
 
@@ -124,13 +125,13 @@ class Handler(BaseHTTPRequestHandler):
 def warm(lang: str) -> None:
     t = np.arange(16000) / 16000.0
     tone = (0.2 * np.sin(np.pi * t) * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
-    match_words(lang, tone, ["cat", "hat"] if lang == "en" else ["곰", "공"])
+    match_words(lang, tone, ["cat", "hat"])
 
 
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8766
     srv = HTTPServer(("127.0.0.1", port), Handler)
-    for lang in LANGS:  # load the model and both languages before the player speaks
+    for lang in LANGS:  # load the model before the player speaks
         t0 = time.perf_counter()
         warm(lang)
         print(f"pron warm {lang} {round((time.perf_counter() - t0) * 1000)} ms", file=sys.stderr, flush=True)

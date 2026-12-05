@@ -28,37 +28,6 @@ const EN: Card[][] = [
   [c('fish', '🐟'), c('dish', '🍽️')],
 ];
 
-const AR: Card[][] = [
-  [c('قلب', '❤️'), c('كلب', '🐶')],
-  [c('بطة', '🦆', 'بطه'), c('قطة', '🐱', 'قطه')],
-  [c('نار', '🔥'), c('فار', '🐭', 'فأر'), c('دار', '🏠'), c('قطار', '🚆')],
-  [c('تاج', '👑'), c('دجاج', '🐔', 'دجاجة'), c('أمواج', '🌊', 'امواج')],
-  [c('باب', '🚪'), c('كتاب', '📕'), c('سحاب', '☁️')],
-  [c('جمل', '🐪'), c('جبل', '⛰️'), c('عسل', '🍯')],
-  [c('قمر', '🌙'), c('شجر', '🌳', 'شجرة'), c('مطر', '🌧️')],
-  [c('ورد', '🌹', 'وردة'), c('قرد', '🐒')],
-  [c('موز', '🍌'), c('جوز', '🥥'), c('لوز', '🌰')],
-  [c('خروف', '🐑'), c('حروف', '🔤')],
-  [c('سمكة', '🐟', 'سمكه'), c('شبكة', '🕸️', 'شبكه')],
-  [c('فيل', '🐘'), c('نخيل', '🌴'), c('منديل', '🧻')],
-];
-
-// Korean: one-syllable families that differ by a single sound (곰/공/콩), plus two-syllable rhymes.
-// No homophones in a family: 개/게 and 배(pear)/배(boat) sound the same, so they are never together.
-const KO: Card[][] = [
-  [c('곰', '🐻'), c('공', '⚽'), c('콩', '🫘')],
-  [c('말', '🐴'), c('발', '🦶'), c('알', '🥚'), c('쌀', '🍚')],
-  [c('물', '💧'), c('불', '🔥'), c('풀', '🌿'), c('굴', '🦪')],
-  [c('달', '🌙'), c('닭', '🐔', '닥'), c('탈', '🎭')],
-  [c('배', '🍐'), c('개', '🐶'), c('새', '🐦'), c('해', '☀️')],
-  [c('별', '⭐'), c('벌', '🐝'), c('뱀', '🐍')],
-  [c('고래', '🐳'), c('노래', '🎵'), c('모래', '🏖️')],
-  [c('사자', '🦁'), c('상자', '📦'), c('모자', '🧢')],
-  [c('오이', '🥒'), c('오리', '🦆'), c('우유', '🥛')],
-  [c('바다', '🌊'), c('바지', '👖'), c('나비', '🦋')],
-  [c('가방', '🎒'), c('가위', '✂️'), c('가지', '🍆')],
-  [c('꽃', '🌸', '꼿'), c('꿀', '🍯'), c('꿈', '💭')],
-];
 // "Don't read" runner: color names, painted in another color on the boards. `css` is the paint.
 export type InkColor = 'red' | 'yellow' | 'blue' | 'green' | 'pink' | 'orange' | 'purple';
 export interface RunnerColor { key: InkColor; css: string; card: Card }
@@ -66,19 +35,11 @@ const INK: Record<InkColor, string> = { red: '#ef4444', yellow: '#facc15', blue:
 const rc = (key: InkColor, word: string, ...variants: string[]): RunnerColor => ({ key, css: INK[key], card: c(word, '', ...variants) });
 export const RUNNER_COLORS: Record<string, RunnerColor[]> = {
   'en-US': [rc('red', 'red', 'read', 'rad'), rc('yellow', 'yellow'), rc('blue', 'blue', 'blew'), rc('green', 'green'), rc('pink', 'pink'), rc('orange', 'orange'), rc('purple', 'purple')],
-  'ar-SA': [rc('red', 'أحمر', 'احمر', 'حمرا', 'حمراء'), rc('yellow', 'أصفر', 'اصفر', 'صفرا', 'صفراء'), rc('blue', 'أزرق', 'ازرق', 'زرقا', 'زرقاء'), rc('green', 'أخضر', 'اخضر', 'خضرا', 'خضراء'), rc('pink', 'وردي', 'زهري', 'بمبي'), rc('orange', 'برتقالي', 'برتقاني'), rc('purple', 'بنفسجي', 'موف')],
-  'ko-KR': [rc('red', '빨강', '빨간색', '빨간'), rc('yellow', '노랑', '노란색', '노란'), rc('blue', '파랑', '파란색', '파란'), rc('green', '초록', '초록색'), rc('pink', '분홍', '분홍색', '핑크'), rc('orange', '주황', '주황색'), rc('purple', '보라', '보라색')],
 };
 
 export const FAMILIES: Family[] = [
   ...EN.map((cards, i) => ({ id: `en-${i}`, lang: 'en-US', cards })),
-  ...AR.map((cards, i) => ({ id: `ar-${i}`, lang: 'ar-SA', cards })),
-  ...KO.map((cards, i) => ({ id: `ko-${i}`, lang: 'ko-KR', cards })),
 ];
 
-/** `ui` = interface language, `whisper` = whisper.cpp language code */
-export const LANGS = [
-  { lang: 'en-US', label: 'English', badge: 'EN', ui: 'en', whisper: 'en' },
-  { lang: 'ar-SA', label: 'العربية', badge: 'ع', ui: 'ar', whisper: 'ar' },
-  { lang: 'ko-KR', label: '한국어', badge: '한', ui: 'ko', whisper: 'ko' },
-] as const;
+/** The game is English only. */
+export const LANG = 'en-US';

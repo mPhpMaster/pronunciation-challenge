@@ -1,8 +1,9 @@
-// Captures raw mic PCM through the AudioContext, resamples to 16 kHz, runs a simple
-// energy VAD and streams rolling windows of the current word to the Whisper worker.
-// Partial results arrive while the player speaks; a "final" pass runs after ~550 ms of silence.
+// Captures raw mic PCM through the AudioContext, resamples to 16 kHz and runs a simple energy
+// VAD. Clips go to the pronunciation checker (lib/pron.ts): either one beat window per tile, or
+// each utterance (with rolling partial passes while the player is still speaking).
+import type { PronDetail } from './pron';
 
-export type TranscriptHandler = (text: string, isFinal: boolean) => void;
+export type TranscriptHandler = (text: string, isFinal: boolean, detail?: PronDetail) => void;
 
 const SR = 16000;
 const MAX_SEC = 12;
@@ -17,7 +18,7 @@ class Tap extends AudioWorkletProcessor {
 }
 registerProcessor('pcm-tap', Tap);`;
 
-export class WhisperListener {
+export class MicListener {
   private buf = new Float32Array(SR * MAX_SEC);
   private len = 0;
   private pending = new Float32Array(0); // un-framed resampled samples
@@ -47,16 +48,13 @@ export class WhisperListener {
   /** AudioContext time of buf[0] (set by nextWord), and samples dropped from the front since then. */
   private t0 = 0;
   private dropped = 0;
-  /** Per-beat results: called with the tile index and the text Whisper heard in that tile's window. */
-  onWindow: ((idx: number, text: string) => void) | null = null;
-  /** When set, a voiced beat window's audio goes here instead of to Whisper (pronunciation checker). */
-  onWindowAudio: ((idx: number, audio: Float32Array) => void) | null = null;
+  /** Per-beat results: the tile index and the word the checker heard in that tile's window. */
+  onWindow: ((idx: number, text: string, detail?: PronDetail) => void) | null = null;
   /** performance.now() of the last voiced frame or partial result */
   lastActivity = 0;
   get busy() { return this.speaking || this.inflight; }
 
-  constructor(private ctx: AudioContext, private stream: MediaStream, private worker: Worker, private onTranscript: TranscriptHandler,
-    private model: string, private language?: string) {
+  constructor(private ctx: AudioContext, private stream: MediaStream, private worker: Worker, private onTranscript: TranscriptHandler) {
     this.ratio = ctx.sampleRate / SR;
     this.onMsg = (e) => {
       const d = e.data;
@@ -64,14 +62,14 @@ export class WhisperListener {
       const parts = String(d.id).split(':');
       const g = Number(parts[0]);
       if (parts[1]?.startsWith('w')) { // a per-beat window, not the rolling transcript
-        if (g === this.gen && this.active) this.onWindow?.(Number(parts[1].slice(1)), String(d.text || ''));
+        if (g === this.gen && this.active) this.onWindow?.(Number(parts[1].slice(1)), String(d.text || ''), d.detail);
         return;
       }
       this.inflight = false;
       if (g !== this.gen || !this.active) return;
-      if (!d.text) { if (d.final) this.onTranscript('', true); return; }
+      if (!d.text) { if (d.final) this.onTranscript('', true, d.detail); return; }
       this.lastActivity = performance.now();
-      this.onTranscript(d.text, !!d.final);
+      this.onTranscript(d.text, !!d.final, d.detail);
     };
     worker.addEventListener('message', this.onMsg);
   }
@@ -175,7 +173,7 @@ export class WhisperListener {
     if (this.voicedMs < 120 || this.len < SR * 0.3) { this.onTranscript('', true); return; }
     const audio = this.buf.slice(0, this.len);
     this.inflight = true;
-    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final: true }, [audio.buffer]);
   }
 
   /**
@@ -195,13 +193,7 @@ export class WhisperListener {
     }
     if (s1 - s0 < SR * 0.2 || voiced < 3) { this.onWindow?.(idx, ''); return; } // under 60 ms of voice: nothing said
     const audio = this.buf.slice(s0, s1);
-    if (this.onWindowAudio) { this.onWindowAudio(idx, audio); return; }
-    this.transcribeWindow(idx, audio);
-  }
-
-  /** Ask Whisper for one window's text (also the fallback when the pronunciation checker fails). */
-  transcribeWindow(idx: number, audio: Float32Array) {
-    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:w${idx}:${++this.reqId}`, audio, final: true, model: this.model, language: this.language }, [audio.buffer]);
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:w${idx}:${++this.reqId}`, audio, final: true }, [audio.buffer]);
   }
 
   private send(final: boolean) {
@@ -209,6 +201,6 @@ export class WhisperListener {
     if (this.inflight && !final) return;
     const audio = this.buf.slice(this.speechStart, this.len);
     this.inflight = true;
-    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final, model: this.model, language: this.language }, [audio.buffer]);
+    this.worker.postMessage({ type: 'transcribe', id: `${this.gen}:${++this.reqId}`, audio, final }, [audio.buffer]);
   }
 }

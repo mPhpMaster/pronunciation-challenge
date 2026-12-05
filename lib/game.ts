@@ -54,11 +54,6 @@ export function makeRound(nCards: number, round: number): number[] {
   return seq;
 }
 
-/** Arabic letters that dialects pronounce alike, folded to one letter (input must be normalized). */
-export function foldArabic(s: string): string {
-  return s.replace(/[قكجغگ]/g, 'ك').replace(/[ثتس]/g, 'س').replace(/[ذدزظض]/g, 'ز');
-}
-
 /** Which card (index) does a recognised token name? -1 = none. Rhymes must not be confused, so matching is strict. */
 export function classify(token: string, cards: Card[], lang: string): number {
   const t = normalize(token, lang);
@@ -66,13 +61,6 @@ export function classify(token: string, cards: Card[], lang: string): number {
   for (let i = 0; i < cards.length; i++) {
     const names = [cards[i].word, ...cards[i].variants].map((x) => normalize(x, lang));
     if (names.includes(t)) return i;
-  }
-  // Gulf and other dialects say ق as g (written ك, ج or گ by the recognizer: قمر -> كمر), ث as t/s, ذ/ظ as d/z.
-  // Accept such a spelling only when it points to exactly one card, so قلب/كلب stay apart.
-  if (lang.startsWith('ar')) {
-    const f = foldArabic(t);
-    const m = cards.map((c, i) => ([c.word, ...c.variants].some((x) => foldArabic(normalize(x, lang)) === f) ? i : -1)).filter((i) => i >= 0);
-    if (m.length === 1) return m[0];
   }
   // tolerant match only for longer words, and only when one card clearly wins
   if (t.length < 5) return -1;
@@ -82,27 +70,11 @@ export function classify(token: string, cards: Card[], lang: string): number {
   return sims.indexOf(best);
 }
 
-/**
- * Korean recognizers often write quick short words without spaces ("곰공콩") or with a particle ("곰이").
- * Split such a token into the card words it starts with, longest name first; other syllables are skipped.
- */
-export function splitKorean(token: string, cards: Card[]): string[] {
-  const t = token.normalize('NFC');
-  const names = cards.flatMap((c) => [c.word, ...c.variants]).map((n) => n.normalize('NFC')).sort((a, b) => b.length - a.length);
-  const out: string[] = [];
-  for (let p = 0; p < t.length;) {
-    const n = names.find((x) => t.startsWith(x, p));
-    if (n) { out.push(n); p += n.length; } else p++;
-  }
-  return out;
-}
-
 export interface Judgement { hits: boolean[]; count: number; heard: number[] }
 
 /** The cards (indices, in spoken order) named in a transcript. */
 export function cardsHeard(transcript: string, cards: Card[], lang: string): number[] {
-  let tokens = String(transcript || '').split(/[\s,.;!?،؛、。]+/).filter(Boolean).slice(0, 24);
-  if (lang.startsWith('ko')) tokens = tokens.flatMap((t) => (classify(t, cards, lang) >= 0 ? [t] : splitKorean(t, cards)));
+  const tokens = String(transcript || '').split(/[\s,.;!?]+/).filter(Boolean).slice(0, 24);
   const heard: number[] = [];
   for (let i = 0; i < tokens.length; i++) {
     // two-token names first ("ice cream"), then single tokens

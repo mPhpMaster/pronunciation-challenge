@@ -5,14 +5,14 @@ import {
   INTRO_BEATS, IN_APP_BROWSER, cardsHeard, LIVES, PASS_TILES, ROUNDS_PER_LEVEL, TILES, bpmFor, judge, makeFamilyPicker, makeRound, roundPoints,
   type Card, type Difficulty,
 } from '../lib/game';
-import { FAMILIES, LANGS, RUNNER_COLORS } from '../lib/sets';
-import ColorRunner, { type RunnerResult } from './ColorRunner';
-import { STRINGS } from '../lib/i18n';
+import { FAMILIES, LANG } from '../lib/sets';
+import ColorRunner, { RunnerColorReport, RunnerSummary, RunnerTable, type RunnerResult, type RunnerRow } from './ColorRunner';
+import { t, type Strings } from '../lib/i18n';
 import { IS_NATIVE, nativeLevel } from '../lib/nativeSpeech';
-import { DESKTOP, DesktopWhisperWorker, PRON_LANGS, pronPick } from '../lib/desktopWhisper';
+import { DESKTOP, PronWorker, pronAcc, pronTop, type PronDetail } from '../lib/pron';
+import { normalize, similarity } from '../lib/matcher.mjs';
 import { canListenToTrack, isSpeechSupported, prepareOnDevice, useSpeechGame } from '../hooks/useSpeechGame';
-import { useWhisperModel, WHISPER_MODELS } from '../hooks/useWhisperModel';
-import { WhisperListener } from '../lib/whisperListener';
+import { MicListener } from '../lib/micListener';
 import { loadCalib, rmsOf, saveCalib } from '../lib/calibration';
 import Waveform from './Waveform';
 import Calibration from './Calibration';
@@ -20,43 +20,51 @@ import Metro from './Metro';
 import { Heart, Mic, Play, Rotate, Share, Trophy, Volume, X } from './Icons';
 
 type Phase = 'menu' | 'calibrate' | 'playing' | 'runner' | 'over';
-type Engine = 'whisper' | 'browser';
 type Step = 'intro' | 'say' | 'judging' | 'result';
 interface Stats { score: number; lives: number; level: number; round: number; perfect: number; bestPerfect: number; rounds: number }
 interface Board { cards: Card[]; seq: number[]; labels: boolean; key: number }
-interface Verdict { pass: boolean; count: number; onBeat: number | null; heard: string }
+interface Verdict { pass: boolean; count: number; onBeat: number | null; tiles: TileReport[] }
+/** One tile of a round: the word to say, what was heard, and how close it was (0-100). */
+interface TileReport { word: string; emoji: string; heard: string; ok: boolean; acc: number }
+/** Per word over the whole game. */
+interface WordStat { word: string; emoji: string; tries: number; misses: number; accSum: number; heard: Record<string, number> }
 
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
 const fresh = (): Stats => ({ score: 0, lives: LIVES, level: 1, round: 1, perfect: 0, bestPerfect: 0, rounds: 0 });
-const mb = (b: number) => (b / 1048576).toFixed(1);
+const RUNNER_BEST = 'pc_best_runner';
 
-/** Whisper prompt for the runner: every color name, so it expects them. */
-const runnerPrompt = (lang: string) => (RUNNER_COLORS[lang] ?? RUNNER_COLORS['en-US']).map((c) => c.card.word).join(', ') + '.';
+/** How close a heard text is to the word (0-100): the best-matching heard word by spelling. */
+function textAcc(heard: string, word: string): number {
+  const w = normalize(word, LANG);
+  const parts = normalize(heard, LANG).split(' ').filter(Boolean);
+  if (!w || !parts.length) return 0;
+  return Math.round(100 * Math.max(...parts.map((x) => similarity(x, w))));
+}
 
-/** 3 words from a random family of the language, for the mic test (not the same family twice in a row). */
-function pickCalibWords(lang: string, prev?: Card[]): Card[] {
-  const fams = FAMILIES.filter((f) => f.lang === lang && f.cards.length >= 3 && f.cards !== prev && !(prev && f.cards.includes(prev[0])));
-  const fam = fams[Math.floor(Math.random() * fams.length)] ?? FAMILIES.find((f) => f.lang === lang)!;
+/** 3 words from a random family, for the mic test (not the same family twice in a row). */
+function pickCalibWords(prev?: Card[]): Card[] {
+  const fams = FAMILIES.filter((f) => f.cards.length >= 3 && f.cards !== prev && !(prev && f.cards.includes(prev[0])));
+  const fam = fams[Math.floor(Math.random() * fams.length)] ?? FAMILIES[0];
   return fam.cards.slice(0, 3);
 }
 
-function speak(text: string, lang: string) {
+function speak(text: string) {
   if (!('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang; u.rate = 0.85;
-  const v = speechSynthesis.getVoices().find((x) => x.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
+  u.lang = LANG; u.rate = 0.85;
+  const v = speechSynthesis.getVoices().find((x) => x.lang.replace('_', '-').startsWith('en'));
   if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
 
 /** Windows app per-beat judging: tile i is right only if its own window names the tile's word. */
-function windowHits(b: { seq: number[]; cards: Card[] }, win: (string | null)[], lang: string): boolean[] {
-  return b.seq.map((ci, i) => !!win[i] && cardsHeard(win[i]!, b.cards, lang).includes(ci));
+function windowHits(b: { seq: number[]; cards: Card[] }, win: (string | null)[]): boolean[] {
+  return b.seq.map((ci, i) => !!win[i] && cardsHeard(win[i]!, b.cards, LANG).includes(ci));
 }
 
 /** Send each tile's audio as soon as its beat (plus a short tail) is over. */
-function sendWindows(eng: BeatEngine, r: { startBeat: number; sent: boolean[] }, rel: number, listener: WhisperListener | null) {
+function sendWindows(eng: BeatEngine, r: { startBeat: number; sent: boolean[] }, rel: number, listener: MicListener | null) {
   if (!listener) return;
   for (let i = 0; i < TILES; i++) {
     if (r.sent[i] || rel < INTRO_BEATS + i + 1.2) continue;
@@ -67,15 +75,13 @@ function sendWindows(eng: BeatEngine, r: { startBeat: number; sent: boolean[] },
 }
 
 export default function Game() {
-  const [env, setEnv] = useState<{ ok: boolean; reason?: 'inapp' | 'insecure' | 'nospeech'; webSpeech: boolean; webgpu: boolean; debug: boolean } | null>(null);
+  const [env, setEnv] = useState<{ ok: boolean; reason?: 'inapp' | 'insecure' | 'nospeech'; debug: boolean } | null>(null);
   const [phase, setPhase] = useState<Phase>('menu');
-  const [langIdx, setLangIdx] = useState(0);
   const [diff, setDiff] = useState<Difficulty>('medium');
   const [trick, setTrick] = useState(false);
   const trickRef = useRef(trick); trickRef.current = trick;
   /** the runner's transcript handler while it is on screen */
-  const runnerListen = useRef<((text: string, isFinal: boolean) => void) | null>(null);
-  const [engine, setEngine] = useState<Engine>('browser');
+  const runnerListen = useRef<((text: string, isFinal: boolean, detail?: PronDetail) => void) | null>(null);
   const [stats, setStats] = useState<Stats>(fresh);
   const [board, setBoard] = useState<Board | null>(null);
   const [step, setStep] = useState<Step>('intro');
@@ -88,13 +94,11 @@ export default function Game() {
   const [liveHeard, setLiveHeard] = useState('');
   const [flash, setFlash] = useState<{ color: 'green' | 'red'; key: number } | null>(null);
   const [shake, setShake] = useState(0);
-  const [missed, setMissed] = useState<Card[][]>([]);
   const [best, setBest] = useState(0);
   const [newRecord, setNewRecord] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [micErr, setMicErr] = useState('');
   const [toast, setToast] = useState('');
-  const [skipPreload, setSkipPreload] = useState(false);
   const [debugText, setDebugText] = useState('');
   const [calibThr, setCalibThr] = useState(0.01);
   const [micGain, setMicGain] = useState(1);
@@ -102,13 +106,9 @@ export default function Game() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cloud, setCloud] = useState(false);
   const [calibHeard, setCalibHeard] = useState('');
-  const [calibWords, setCalibWords] = useState<Card[]>(() => pickCalibWords(LANGS[0].lang));
-
-  const L = LANGS[langIdx];
-  const t = STRINGS[L.ui];
-  const isEnglish = L.lang.startsWith('en');
-  const whisperCfg = isEnglish ? (env?.webgpu ? WHISPER_MODELS.en : WHISPER_MODELS.enLite) : L.ui === 'ko' ? WHISPER_MODELS.ko : WHISPER_MODELS.ar;
-  const model = useWhisperModel(whisperCfg.id);
+  const [calibWords, setCalibWords] = useState<Card[]>(() => pickCalibWords());
+  /** "Don't read" result, for its report on the game-over screen */
+  const [runner, setRunner] = useState<RunnerResult | null>(null);
 
   const engineRef = useRef<BeatEngine | null>(null);
   const phaseRef = useRef<Phase>('menu');
@@ -117,128 +117,94 @@ export default function Game() {
   const pickerRef = useRef<ReturnType<typeof makeFamilyPicker> | null>(null);
   const cardsRef = useRef<Card[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
-  const listenerRef = useRef<WhisperListener | null>(null);
+  const listenerRef = useRef<MicListener | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const pulseRef = useRef<HTMLDivElement>(null);
   const calibRef = useRef(0.01);
   const gainRef = useRef(1);
   const boostRef = useRef<GainNode | null>(null);
-  const langRef = useRef(L.lang); langRef.current = L.lang;
   const diffRef = useRef(diff); diffRef.current = diff;
-  const engineKindRef = useRef(engine); engineKindRef.current = engine;
-  /** Windows app: whisper.cpp on this PC (see electron/main.js) */
-  const desktopRef = useRef<DesktopWhisperWorker | null>(null);
-  if (DESKTOP && !desktopRef.current) desktopRef.current = new DesktopWhisperWorker();
-  const missedRef = useRef<Card[][]>([]);
+  /** Windows app: Pronunciada on this PC (see electron/main.js) */
+  const pronRef = useRef<PronWorker | null>(null);
+  if (DESKTOP && !pronRef.current) pronRef.current = new PronWorker();
   // per-round runtime
   const rt = useRef({
     startBeat: 0, step: 'intro' as Step, finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false,
     spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, buf: null as Float32Array | null, lastActive: -2, lastCount: -1,
-    /** Windows app: each tile is transcribed on its own (null = not back yet) */
+    /** Windows app: each tile is checked on its own (null = not back yet) */
     winMode: false, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false),
+    /** per tile: closest word heard and its closeness */
+    det: new Array<{ heard: string; acc: number } | null>(TILES).fill(null),
   });
+  /** Mistakes over the whole game, for the report at the end. */
+  const wordStatsRef = useRef<Record<string, WordStat>>({});
+  const [wordStats, setWordStats] = useState<WordStat[]>([]);
 
   // ---- environment checks (client only) ----
   useEffect(() => {
-    const webSpeech = !DESKTOP && isSpeechSupported(); // Electron has the API but it never returns text
+    const webSpeech = !DESKTOP && isSpeechSupported();
     const debug = new URLSearchParams(location.search).has('debug');
     let reason: 'inapp' | 'insecure' | 'nospeech' | undefined;
     if (!window.isSecureContext) reason = 'insecure';
     else if (!IS_NATIVE && IN_APP_BROWSER.test(navigator.userAgent)) reason = 'inapp';
-    else if (!navigator.mediaDevices?.getUserMedia && !webSpeech) reason = 'nospeech';
-    const finish = (webgpu: boolean) => {
-      setEnv({ ok: !reason, reason, webSpeech, webgpu, debug });
-      // The browser recognizer streams words live (best for 8 words on a beat); Whisper is the fallback.
-      setEngine(webSpeech ? 'browser' : 'whisper');
-      if (DESKTOP) setSkipPreload(true); // the Windows app has its own Whisper, nothing to download
-    };
-    const gpu = (navigator as any).gpu;
-    if (gpu?.requestAdapter) Promise.race([gpu.requestAdapter(), new Promise((r) => setTimeout(() => r(null), 1500))]).then((a) => finish(!!a), () => finish(false));
-    else finish(false);
+    else if (!DESKTOP && !IS_NATIVE && !webSpeech) reason = 'nospeech';
+    setEnv({ ok: !reason, reason, debug });
     const c = loadCalib();
     if (c) { setCalibThr(c.threshold); setMicGain(c.gain); setDeviceId(c.deviceId || ''); setCloud(!!c.cloud); }
     setBest(Number(localStorage.getItem('pc_best2') || 0));
-    const saved = LANGS.findIndex((l) => l.lang === localStorage.getItem('pc_lang'));
-    if (saved >= 0) setLangIdx(saved);
+    document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr';
   }, []);
-
-  // the interface follows the chosen language (direction too), and the choice is remembered
-  useEffect(() => {
-    document.documentElement.lang = L.ui;
-    document.documentElement.dir = t.dir;
-    try { localStorage.setItem('pc_lang', L.lang); } catch { /* ignore */ }
-    setCalibWords(pickCalibWords(L.lang));
-  }, [L.lang, L.ui, t.dir]);
 
   // Chrome on-device speech pack: download on the first tap (needs user activation).
   useEffect(() => {
-    if (!env?.ok || !env.webSpeech) return;
-    const go = () => { void prepareOnDevice(L.lang); };
+    if (!env?.ok || DESKTOP || IS_NATIVE) return;
+    const go = () => { void prepareOnDevice(LANG); };
     window.addEventListener('pointerdown', go, { once: true });
     return () => window.removeEventListener('pointerdown', go);
-  }, [env, L.lang]);
+  }, [env]);
 
-  // Whisper model preload when it is the chosen engine.
-  useEffect(() => { if (env?.ok && engine === 'whisper' && !DESKTOP) model.load(); }, [env, engine, model.load]);
-  // Windows app: start the recognizer for the chosen language while the menu is showing
-  useEffect(() => { if (DESKTOP) void DESKTOP.ensure(L.whisper); }, [L.whisper]);
-  // The recognizers listen to the boosted mic, so the Whisper voice threshold is scaled by the same gain.
+  // The checker listens to the boosted mic, so the voice threshold is scaled by the same gain.
   useEffect(() => {
     calibRef.current = calibThr; gainRef.current = micGain;
     if (boostRef.current) boostRef.current.gain.value = micGain;
     if (listenerRef.current) listenerRef.current.threshold = Math.min(0.06, calibThr * micGain);
   }, [calibThr, micGain]);
 
-  // ---- transcript handling ----
+  // ---- transcript handling (browser recognizer: one running transcript per round) ----
   const applyTranscript = useCallback((text: string, isFinal: boolean) => {
     const b = boardRef.current, r = rt.current;
     if (!b || r.done) return;
     let bestText = r.best, bestCount = r.bestCount;
     for (const alt of text.split(' | ')) {
       const cand = (r.finals + ' ' + alt).trim();
-      const j = judge(cand, b.seq, b.cards, langRef.current);
+      const j = judge(cand, b.seq, b.cards, LANG);
       if (j.count > bestCount || (j.count === bestCount && !bestText)) { bestCount = j.count; bestText = cand; }
     }
     if (isFinal) { r.finals = bestText || (r.finals + ' ' + text.split(' | ')[0]).trim(); r.gotFinal = true; }
     r.best = bestText; r.bestCount = bestCount;
     setLiveHeard((r.finals && !isFinal ? r.finals + ' ' : '') + (isFinal ? r.finals : text.split(' | ')[0]));
-    setHits(judge(bestText, b.seq, b.cards, langRef.current).hits);
+    setHits(judge(bestText, b.seq, b.cards, LANG).hits);
   }, []);
 
-  /** Windows app: one tile's own transcript came back. The tile counts only if its word is in it. */
-  const handleWindow = useCallback((idx: number, text: string) => {
+  /** Windows app: one tile's beat came back from the checker. */
+  const handleWindow = useCallback((idx: number, text: string, detail?: PronDetail) => {
     const b = boardRef.current, r = rt.current;
     if (!b || r.done || !r.winMode || phaseRef.current !== 'playing') return;
     r.win[idx] = text;
-    const hits = windowHits(b, r.win, langRef.current);
-    r.bestCount = hits.filter(Boolean).length;
-    r.best = r.win.map((w) => w || '·').join(' ');
-    setHits(hits);
+    if (detail?.match?.post) {
+      const m = detail.match;
+      const closest = (m.voiced ?? 0) >= 2 ? detail.words[pronTop(m)] : '';
+      r.det[idx] = { heard: text || (closest ? closest + '?' : ''), acc: pronAcc(m, detail.words.indexOf(b.cards[b.seq[idx]].word)) };
+    }
+    const hs = windowHits(b, r.win);
+    r.bestCount = hs.filter(Boolean).length;
+    setHits(hs);
     setLiveHeard(r.win.filter((w) => w !== null).map((w) => w || '…').join(' '));
   }, []);
 
-  /**
-   * Windows app, English and Korean: one beat's audio goes to the pronunciation checker, which
-   * compares the sounds with each word of the round (cat / hat / bat). Whisper only if it fails.
-   */
-  const handleWindowAudio = useCallback((idx: number, audio: Float32Array) => {
-    const b = boardRef.current, listener = listenerRef.current;
-    const lang = PRON_LANGS[langRef.current];
-    const api = DESKTOP;
-    if (!b || !lang || !api?.pronMatch) { listener?.transcribeWindow(idx, audio); return; }
-    const key = b.key, words = b.cards.map((c) => c.word);
-    api.pronMatch(audio, lang, words).then((m) => {
-      if (boardRef.current?.key !== key) return;
-      if (m.error) { api.log(`pron error ${m.error}: using Whisper`); listener?.transcribeWindow(idx, audio); return; }
-      const said = pronPick(words, m);
-      api.log(`pron tile ${idx} want "${words[b.seq[idx]]}" -> "${said}" post ${m.post?.join(',')} gap ${m.gap?.join(',')} voiced ${m.voiced} (${m.ms} ms)`);
-      handleWindow(idx, said);
-    }).catch((e) => { api.log('pron failed ' + e); listener?.transcribeWindow(idx, audio); });
-  }, [handleWindow]);
-
-  const handleTranscript = useCallback((text: string, isFinal: boolean) => {
+  const handleTranscript = useCallback((text: string, isFinal: boolean, detail?: PronDetail) => {
     if (phaseRef.current === 'calibrate') { if (text) setCalibHeard(text.split(' | ')[0]); return; }
-    if (phaseRef.current === 'runner') { runnerListen.current?.(text, isFinal); return; }
+    if (phaseRef.current === 'runner') { runnerListen.current?.(text, isFinal, detail); return; }
     if (phaseRef.current !== 'playing') return;
     applyTranscript(text, isFinal);
   }, [applyTranscript]);
@@ -252,27 +218,22 @@ export default function Game() {
     const cards = cardsRef.current;
     const b: Board = { cards, seq: makeRound(cards.length, s.round), labels: s.round === 1, key: Date.now() };
     boardRef.current = b; setBoard(b);
-    const winMode = !!DESKTOP && engineKindRef.current === 'whisper' && !!listenerRef.current;
+    const winMode = !!DESKTOP && !!listenerRef.current;
     rt.current = { ...rt.current, startBeat, step: 'intro', finals: '', best: '', bestCount: 0, flushed: false, gotFinal: false, spoke: new Array<boolean>(TILES).fill(false), nextStart: 0, done: false, lastActive: -2, lastCount: -1,
-      winMode, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false) };
-    if (listenerRef.current) {
-      listenerRef.current.onWindow = handleWindow;
-      listenerRef.current.onWindowAudio = winMode && PRON_LANGS[langRef.current] && DESKTOP?.pronMatch ? handleWindowAudio : null;
-    }
+      winMode, win: new Array<string | null>(TILES).fill(null), sent: new Array<boolean>(TILES).fill(false),
+      det: new Array<{ heard: string; acc: number } | null>(TILES).fill(null) };
+    if (listenerRef.current) listenerRef.current.onWindow = handleWindow;
+    if (pronRef.current) pronRef.current.words = cards.map((c) => c.word); // each beat is compared with these words
     setStep('intro'); setCount(INTRO_BEATS); setActive(-1); setHits([]); setVerdict(null); setLiveHeard('');
     speech.nextWord(); listenerRef.current?.nextWord();
-    // tell Whisper which words this round is about, so it does not drift to other words
-    if (desktopRef.current) desktopRef.current.prompt = cards.map((c) => c.word).join(', ') + '.';
     const eng = engineRef.current!;
-    eng.accent = false;
-    const bpm = bpmFor(diffRef.current, s.level);
-    if (bpm !== eng.bpm) eng.setBpm(bpm);
+    eng.setBpm(bpmFor(diffRef.current, s.level));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const teardownMic = useCallback(() => {
     speech.stop();
     listenerRef.current?.stop(); listenerRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+    streamRef.current?.getTracks().forEach((x) => x.stop()); streamRef.current = null;
     setAnalyser(null); analyserRef.current = null; boostRef.current = null;
   }, [speech]);
 
@@ -281,18 +242,20 @@ export default function Game() {
     engineRef.current?.stop();
     teardownMic();
     const s = statsRef.current;
-    const prevBest = Number(localStorage.getItem('pc_best2') || 0);
+    const key = trickRef.current ? RUNNER_BEST : 'pc_best2';
+    const prevBest = Number(localStorage.getItem(key) || 0);
     if (s.score > prevBest) {
-      localStorage.setItem('pc_best2', String(s.score)); setBest(s.score);
+      localStorage.setItem(key, String(s.score));
       if (prevBest > 0) { setNewRecord(true); engineRef.current?.sfx('record'); }
     }
+    setBest(Number(localStorage.getItem('pc_best2') || 0));
   }, [teardownMic]);
 
-  const finalize = useCallback((rel: number) => {
+  const finalize = useCallback(() => {
     const b = boardRef.current!, r = rt.current, eng = engineRef.current!;
     r.done = true; r.step = 'result'; eng.accent = false;
-    const j = r.winMode ? (() => { const hits = windowHits(b, r.win, langRef.current); return { hits, count: hits.filter(Boolean).length }; })()
-      : judge(r.best, b.seq, b.cards, langRef.current);
+    const j = r.winMode ? (() => { const hs = windowHits(b, r.win); return { hits: hs, count: hs.filter(Boolean).length }; })()
+      : judge(r.best, b.seq, b.cards, LANG);
     const pass = j.count >= PASS_TILES[diffRef.current];
     const onBeat = analyserRef.current ? r.spoke.filter(Boolean).length : null;
     const prev = statsRef.current;
@@ -303,15 +266,49 @@ export default function Game() {
       lives: prev.lives - (pass ? 0 : 1),
     };
     statsRef.current = s; setStats(s);
-    setHits(j.hits); setVerdict({ pass, count: j.count, onBeat, heard: r.best }); setStep('result'); setActive(-1);
+    const tiles: TileReport[] = b.seq.map((ci, i) => {
+      const card = b.cards[ci], ok = j.hits[i];
+      if (r.winMode) {
+        const d = r.det[i], text = r.win[i] ?? '';
+        const heard = d ? d.heard : text;
+        const acc = d ? d.acc : ok ? 100 : textAcc(text, card.word);
+        return { word: card.word, emoji: card.emoji, heard, ok, acc: ok ? Math.max(acc, 60) : Math.min(acc, 59) };
+      }
+      return { word: card.word, emoji: card.emoji, heard: ok ? card.word : '', ok, acc: ok ? 100 : 0 };
+    });
+    const ws = wordStatsRef.current;
+    for (const tl of tiles) {
+      const w = (ws[tl.word] ??= { word: tl.word, emoji: tl.emoji, tries: 0, misses: 0, accSum: 0, heard: {} });
+      w.tries++; w.accSum += tl.acc;
+      if (!tl.ok) { w.misses++; const h = tl.heard || '∅'; w.heard[h] = (w.heard[h] ?? 0) + 1; }
+    }
+    setWordStats(Object.values(ws));
+    setHits(j.hits); setVerdict({ pass, count: j.count, onBeat, tiles }); setStep('result'); setActive(-1);
     if (pass) { eng.sfx(j.count === TILES ? 'record' : 'correct'); setFlash({ color: 'green', key: Date.now() }); }
     else {
       eng.sfx('wrong'); setFlash({ color: 'red', key: Date.now() }); setShake((x) => x + 1);
       if (navigator.vibrate) navigator.vibrate(120);
-      if (!missedRef.current.includes(b.cards)) { missedRef.current = [...missedRef.current, b.cards]; setMissed(missedRef.current); }
     }
-    r.nextStart = r.startBeat + 4 * Math.ceil((rel + 1.5) / 4);
+    // wait on the report until the player continues (button, Enter or Space)
+    r.nextStart = Infinity;
   }, []);
+
+  /** Leave the round report: next round on the next bar, or the game report if no lives are left. */
+  const continueRound = useCallback(() => {
+    const r = rt.current, eng = engineRef.current;
+    if (!r.done || r.nextStart !== Infinity || !eng || phaseRef.current !== 'playing') return;
+    if (statsRef.current.lives <= 0) { endGame(); return; }
+    const pos = eng.beatPosition();
+    r.nextStart = r.startBeat + 4 * Math.ceil((pos - r.startBeat + 1) / 4);
+  }, [endGame]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === 'Enter' || e.key === ' ') && phaseRef.current === 'playing' && rt.current.nextStart === Infinity) { e.preventDefault(); continueRound(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [continueRound]);
 
   // animation loop: drives the round timeline from the audio clock
   useEffect(() => {
@@ -329,12 +326,9 @@ export default function Game() {
         if (r.done) {
           if (pos >= r.nextStart) {
             const s = statsRef.current;
-            if (s.lives <= 0) endGame();
-            else {
-              const next = s.round >= ROUNDS_PER_LEVEL ? { ...s, round: 1, level: s.level + 1 } : { ...s, round: s.round + 1 };
-              statsRef.current = next; setStats(next);
-              startRound(r.nextStart);
-            }
+            const next = s.round >= ROUNDS_PER_LEVEL ? { ...s, round: 1, level: s.level + 1 } : { ...s, round: s.round + 1 };
+            statsRef.current = next; setStats(next);
+            startRound(r.nextStart);
           }
         } else if (rel < INTRO_BEATS) {
           const n = INTRO_BEATS - Math.floor(Math.max(0, rel));
@@ -352,47 +346,39 @@ export default function Game() {
           if (r.winMode) sendWindows(eng, r, rel, listenerRef.current);
         } else {
           if (r.step !== 'judging') { r.step = 'judging'; setStep('judging'); setActive(-1); eng.accent = false; }
-          const whisper = engineKindRef.current === 'whisper';
           if (r.winMode) {
             sendWindows(eng, r, rel, listenerRef.current);
             // every tile back (or 3 s past the last one for a stuck request): judge now
-            if (r.win.every((w) => w !== null) || rel > sayEnd + 3 / eng.beatSec) finalize(rel);
-            raf = requestAnimationFrame(loop);
-            return;
+            if (r.win.every((w) => w !== null) || rel > sayEnd + 3 / eng.beatSec) finalize();
+          } else {
+            // close the recording a moment after the last beat, then judge on the final transcript
+            if (!r.flushed && rel > sayEnd + 0.4) { r.flushed = true; r.gotFinal = false; speech.flush(); }
+            const ready = r.flushed && r.gotFinal;
+            if (r.bestCount === TILES || ready || rel > sayEnd + 4) finalize();
           }
-          // close the recording a moment after the last beat, then judge on the final transcript
-          if (!r.flushed && rel > sayEnd + 0.4) {
-            r.flushed = true; r.gotFinal = false;
-            if (whisper) listenerRef.current?.flush(); else speech.flush();
-          }
-          const ready = r.flushed && r.gotFinal;
-          if (r.bestCount === TILES || ready || rel > sayEnd + (whisper ? 15 : 4)) finalize(rel);
         }
       }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [endGame, finalize, startRound, speech.flush]);
+  }, [finalize, startRound, speech.flush]);
 
-  /** Mic + recognizer setup (shared by calibration and the round). */
+  /** Mic + recognizer setup (shared by calibration and the game). */
   const setupMic = useCallback(async (devId: string, useCloud: boolean, manual: boolean) => {
     if (!engineRef.current) engineRef.current = new BeatEngine();
     const eng = engineRef.current;
     void eng.resume();
-    // Chrome can recognize from a track we provide: wait for the mic so it gets the boosted signal.
-    const dw = desktopRef.current;
-    if (dw) {
-      dw.lang = L.whisper;
-      if (!manual) dw.prompt = calibWords.map((c) => c.word).join(', ') + '.'; // the mic test words
-      if (trickRef.current && phaseRef.current !== 'calibrate') dw.prompt = runnerPrompt(L.lang);
-      const st = await DESKTOP!.ensure(dw.lang);
-      if (!st.ok) { setMicErr(t.desktopEngineFailed); DESKTOP!.log('ensure failed ' + st.error); return false; }
+    const pw = pronRef.current;
+    if (pw) {
+      if (!(await DESKTOP!.pronReady())) { setMicErr(t.desktopEngineFailed); DESKTOP!.log('pronunciation checker not ready'); return false; }
+      if (!manual) pw.words = calibWords.map((c) => c.word); // the mic test words
     }
-    const viaTrack = engine === 'browser' && canListenToTrack();
-    if (engine === 'browser' && !viaTrack) speech.start(L.lang, useCloud); // must start inside the tap (iOS)
-    const android = IS_NATIVE || /Android/i.test(navigator.userAgent); // second capture conflicts with the recognizer there
-    if (engine === 'whisper' || !android) {
+    const browser = !DESKTOP;
+    const viaTrack = browser && canListenToTrack();
+    if (browser && !viaTrack) speech.start(LANG, useCloud); // must start inside the tap (iOS)
+    const android = IS_NATIVE || /Android/i.test(navigator.userAgent); // a second capture conflicts with the recognizer there
+    if (DESKTOP || !android) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: {
           ...(devId ? { deviceId: { exact: devId } } : {}),
@@ -407,37 +393,35 @@ export default function Game() {
         comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.15;
         const out = eng.ctx.createMediaStreamDestination();
         src.connect(boost); boost.connect(comp); comp.connect(out);
-        if (viaTrack) speech.start(L.lang, useCloud, out.stream.getAudioTracks()[0]);
+        if (viaTrack) speech.start(LANG, useCloud, out.stream.getAudioTracks()[0]);
         navigator.mediaDevices.enumerateDevices().then((ds) => setDevices(ds.filter((d) => d.kind === 'audioinput' && d.deviceId))).catch(() => {});
-        const worker = (dw as unknown as Worker | null) ?? model.worker.current;
-        if (engine === 'whisper' && worker) {
-          const l = new WhisperListener(eng.ctx, out.stream, worker, handleTranscript, whisperCfg.id, whisperCfg.language);
-          l.threshold = Math.min(0.06, calibRef.current * gainRef.current); l.partials = false; l.manual = manual;
+        if (pw) {
+          const l = new MicListener(eng.ctx, out.stream, pw as unknown as Worker, handleTranscript);
+          l.threshold = Math.min(0.06, calibRef.current * gainRef.current); l.partials = true; l.manual = manual;
           await l.start(); listenerRef.current = l;
         }
       } catch {
-        if (viaTrack) speech.start(L.lang, useCloud); // no mic stream of our own: let the browser capture
-        if (engine === 'whisper') { setMicErr(t.micUnavailable); return false; }
+        if (viaTrack) speech.start(LANG, useCloud); // no mic stream of our own: let the browser capture
+        if (DESKTOP) { setMicErr(t.micUnavailable); return false; }
       }
     }
     return true;
-  }, [engine, L.lang, L.whisper, t, calibWords, handleTranscript, model.worker, speech, whisperCfg]);
+  }, [calibWords, handleTranscript, speech]);
 
   const beginGame = useCallback(() => {
     const eng = engineRef.current!;
     statsRef.current = fresh(); setStats(fresh());
-    missedRef.current = []; setMissed([]);
+    wordStatsRef.current = {}; setWordStats([]); setRunner(null);
     if (trickRef.current) {
-      // the runner judges each board as soon as the player stops speaking, so the recognizer works word by word
+      // the runner judges each board as soon as the player stops speaking, so the mic works utterance by utterance
       if (listenerRef.current) listenerRef.current.manual = false;
-      if (desktopRef.current) desktopRef.current.prompt = runnerPrompt(langRef.current);
       speech.nextWord(); listenerRef.current?.nextWord();
       phaseRef.current = 'runner'; setPhase('runner');
       return;
     }
     if (listenerRef.current) listenerRef.current.manual = true;
-    pickerRef.current = makeFamilyPicker(langRef.current);
-    eng.setMusicVolume(0.22); // keep the beat under the voice so recognition hears the player
+    pickerRef.current = makeFamilyPicker(LANG);
+    eng.setMusicVolume(0.22);
     eng.start(bpmFor(diffRef.current, 1));
     phaseRef.current = 'playing'; setPhase('playing');
     startRound(0);
@@ -445,7 +429,7 @@ export default function Game() {
 
   const endRunner = useCallback((r: RunnerResult) => {
     const s: Stats = { ...statsRef.current, score: r.score, level: r.level, bestPerfect: r.bestStreak, rounds: r.boards, lives: 0 };
-    statsRef.current = s; setStats(s);
+    statsRef.current = s; setStats(s); setRunner(r);
     endGame();
   }, [endGame]);
 
@@ -458,7 +442,7 @@ export default function Game() {
 
   const startGame = useCallback(async () => {
     setMicErr(''); setNewRecord(false);
-    if (!IS_NATIVE && !loadCalib()) return openCalibration(); // first time: calibrate the mic (the app uses the phone's recognizer directly)
+    if (!IS_NATIVE && !loadCalib()) return openCalibration(); // first time: calibrate the mic
     teardownMic();
     if (!(await setupMic(deviceId, cloud, !trickRef.current))) return;
     beginGame();
@@ -467,6 +451,7 @@ export default function Game() {
   const finishCalibration = useCallback(() => {
     saveCalib({ threshold: calibRef.current, gain: gainRef.current, deviceId, cloud });
     setCalibHeard('');
+    if (listenerRef.current) listenerRef.current.manual = !trickRef.current;
     beginGame(); // mic and recognizer are already running
   }, [beginGame, deviceId, cloud]);
 
@@ -476,12 +461,12 @@ export default function Game() {
     if (speech.status !== 'denied') return;
     setMicErr(t.micDenied);
     if (phaseRef.current !== 'menu') { engineRef.current?.stop(); teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }
-  }, [speech.status, teardownMic]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [speech.status, teardownMic]);
 
   const share = async () => {
-    const words = missed.length ? missed[missed.length - 1].map((c) => c.word).join(' / ') : '';
+    const worst = [...wordStats].sort((a, b) => b.misses - a.misses).slice(0, 3).filter((w) => w.misses).map((w) => w.word).join(' / ');
     const url = location.origin + location.pathname;
-    const text = t.shareText(stats.level, stats.score, words, url);
+    const text = t.shareText(stats.level, stats.score, worst, url);
     try {
       if (navigator.share) await navigator.share({ text, title: t.shareTitle });
       else { await navigator.clipboard.writeText(text); setToast(t.shareCopied); }
@@ -491,9 +476,7 @@ export default function Game() {
     setTimeout(() => setToast(''), 2200);
   };
 
-  const needsPreload = engine === 'whisper' && model.state !== 'ready' && !skipPreload;
-  const pct = model.progress.total ? Math.min(100, (model.progress.loaded / model.progress.total) * 100) : 0;
-  const micLevel = engine === 'whisper' ? (listenerRef.current?.level ?? 0) : speech.soundLevel;
+  const micLevel = DESKTOP ? (listenerRef.current?.level ?? 0) : speech.soundLevel;
   const need = PASS_TILES[diff];
 
   // ---------------- screens ----------------
@@ -523,65 +506,30 @@ export default function Game() {
       <div ref={pulseRef} className="beat-bg pointer-events-none absolute inset-0" />
       {flash && <div key={flash.key} className={`pointer-events-none absolute inset-0 z-30 animate-flash ${flash.color === 'green' ? 'bg-[var(--ok)]' : 'bg-[var(--bad)]'}`} />}
 
-      {/* ---------- PRELOADER ---------- */}
-      {phase === 'menu' && needsPreload && (
-        <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-5 p-6 text-center">
-          <Metro bpm={92} />
-          <h2 className="text-2xl font-semibold">{t.preloadTitle}</h2>
-          <p className="muted max-w-sm">{t.preloadText}</p>
-          <div className="w-full max-w-sm">
-            <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden" dir="ltr">
-              <div className="h-full bg-[var(--amber)] transition-[width]" style={{ width: `${pct}%` }} />
-            </div>
-            <div className="mt-2 text-sm muted tabular-nums" dir="ltr">
-              {model.state === 'error' ? '' : pct >= 99.9 ? 'Warming up…' : model.progress.total ? `${mb(model.progress.loaded)} / ${mb(model.progress.total)} MB` : 'Connecting…'}
-            </div>
-          </div>
-          {model.state === 'error' && <p className="text-[var(--bad)] text-sm max-w-sm">{t.preloadError}</p>}
-          {env.webSpeech && <button className="btn-link" onClick={() => { setSkipPreload(true); setEngine('browser'); }}>{t.playWithBrowser}</button>}
-        </section>
-      )}
-
       {/* ---------- MENU ---------- */}
-      {phase === 'menu' && !needsPreload && (
+      {phase === 'menu' && (
         <section className="relative z-10 min-h-dvh flex flex-col items-center justify-center gap-7 p-5">
           <div className="text-center">
             <Metro bpm={92} />
-            <h1 className="title text-5xl sm:text-6xl mt-4" dir="ltr">Pronunciation <span className="text-[var(--amber)]">Challenge</span></h1>
+            <h1 className="title text-5xl sm:text-6xl mt-4">Pronunciation <span className="text-[var(--amber)]">Challenge</span></h1>
             <p className="mt-3 text-lg">{t.subtitle}</p>
             <p className="mt-1 muted">{t.tagline}</p>
           </div>
 
           <div className="panel w-full max-w-md space-y-3">
-            <p className="label">{t.wordsLang}</p>
-            <div className="grid grid-cols-3 gap-2">
-              {LANGS.map((l, i) => (
-                <button key={l.lang} onClick={() => setLangIdx(i)} className={`chip ${i === langIdx ? 'chip-on' : ''}`}>{l.label}</button>
-              ))}
-            </div>
-            <p className="label pt-1">{t.difficulty}</p>
-            <div className="grid grid-cols-3 gap-2">
-              {DIFFS.map((d) => <button key={d} onClick={() => setDiff(d)} className={`chip ${d === diff ? 'chip-on' : ''}`}>{t.diff[d]}</button>)}
-            </div>
-            <p className="text-xs muted">{t.needTiles(need)}</p>
-            <p className="label pt-1">{t.mode}</p>
+            <p className="label">{t.mode}</p>
             <div className="grid grid-cols-2 gap-2">
               <button onClick={() => setTrick(false)} className={`chip ${!trick ? 'chip-on' : ''}`}>{t.modeNormal}</button>
               <button onClick={() => setTrick(true)} className={`chip ${trick ? 'chip-on' : ''}`}>{t.modeTrick}</button>
             </div>
-            {trick && <p className="text-xs muted">{t.trickHint}</p>}
-            {!IS_NATIVE && !DESKTOP && <>
-            <p className="label pt-1">{t.engine}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button disabled={!env.webSpeech} className={`chip ${engine === 'browser' ? 'chip-on' : ''} ${!env.webSpeech ? 'opacity-40' : ''}`} onClick={() => setEngine('browser')}>{t.browserEngine}</button>
-              <button className={`chip ${engine === 'whisper' ? 'chip-on' : ''}`} onClick={() => { setEngine('whisper'); setSkipPreload(false); }}>
-                Whisper AI {model.state === 'ready' ? '✓' : ''}
-              </button>
+            <p className="text-xs muted">{trick ? t.trickHint : t.needTiles(need)}</p>
+            <p className="label pt-1">{t.difficulty}</p>
+            <div className="grid grid-cols-3 gap-2">
+              {DIFFS.map((d) => <button key={d} onClick={() => setDiff(d)} className={`chip ${d === diff ? 'chip-on' : ''}`}>{t.diff[d]}</button>)}
             </div>
-            </>}
           </div>
 
-          <button onClick={startGame} className="btn-primary"><Play size={16} className="rtl:-scale-x-100" />{t.playNow}</button>
+          <button onClick={startGame} className="btn-primary"><Play size={16} />{t.playNow}</button>
           {!IS_NATIVE && <button onClick={openCalibration} className="btn-link"><Mic size={15} />{t.calibrateLink}</button>}
           {micErr && <p className="panel text-[var(--bad)] text-sm text-center max-w-sm">{micErr}</p>}
           {best > 0 && <p className="muted inline-flex items-center gap-1.5"><Trophy size={15} />{t.bestScore} <b className="tabular-nums text-[var(--text)] font-semibold">{best}</b></p>}
@@ -591,32 +539,27 @@ export default function Game() {
       {/* ---------- MIC CALIBRATION ---------- */}
       {phase === 'calibrate' && (
         <Calibration
-          t={t} lang={L.lang} words={calibWords}
-          onOtherWords={() => { const w = pickCalibWords(L.lang, calibWords); setCalibWords(w); setCalibHeard(''); if (desktopRef.current) desktopRef.current.prompt = w.map((c) => c.word).join(', ') + '.'; }}
+          t={t} lang={LANG} words={calibWords}
+          onOtherWords={() => { const w = pickCalibWords(calibWords); setCalibWords(w); setCalibHeard(''); if (pronRef.current) pronRef.current.words = w.map((c) => c.word); }}
           analyser={analyser} threshold={calibThr} onThreshold={setCalibThr} gain={micGain} onGain={setMicGain} heard={calibHeard}
-          engineLabel={DESKTOP ? t.engineDesktop : engine === 'whisper'
-            ? t.engineWhisper(model.device === 'webgpu' ? 'WebGPU' : 'WASM')
-            : t.engineBrowser(speech.local)}
+          engineLabel={DESKTOP ? t.engineDesktop : t.engineBrowser(speech.local)}
           devices={devices} deviceId={deviceId}
           onDevice={(id) => { setDeviceId(id); teardownMic(); void setupMic(id, cloud, false); }}
-          showCloudToggle={engine === 'browser'} cloud={cloud}
+          showCloudToggle={!DESKTOP} cloud={cloud}
           onCloud={(v) => { setCloud(v); teardownMic(); void setupMic(deviceId, v, false); }}
-          switchLabel={DESKTOP ? '' : engine === 'whisper' ? t.tryBrowser : t.tryWhisper}
-          onSwitchEngine={() => {
-            teardownMic(); phaseRef.current = 'menu'; setPhase('menu');
-            if (engine === 'whisper') { setSkipPreload(true); setEngine('browser'); } else { setSkipPreload(false); setEngine('whisper'); }
-          }}
+          switchLabel="" onSwitchEngine={() => {}}
           onStart={finishCalibration}
           onBack={() => { teardownMic(); phaseRef.current = 'menu'; setPhase('menu'); }}
         />
       )}
 
-      {/* ---------- DON'T READ: COLOR RUNNER ---------- */}
+      {/* ---------- DON'T READ ---------- */}
       {phase === 'runner' && (
         <ColorRunner
-          t={t} lang={L.lang}
+          t={t} difficulty={diff}
           listen={(h) => { runnerListen.current = h; }}
-          onNextBoard={() => { speech.nextWord(); listenerRef.current?.nextWord(); }}
+          onNextBoard={(words) => { if (pronRef.current) pronRef.current.words = words; speech.nextWord(); listenerRef.current?.nextWord(); }}
+          getLevel={() => (DESKTOP || analyserRef.current ? (listenerRef.current?.level ?? micLevelOf(analyserRef.current)) : speech.soundLevel)}
           sfx={(k) => engineRef.current?.sfx(k)}
           onEnd={endRunner}
           onQuit={quit}
@@ -639,8 +582,8 @@ export default function Game() {
           </header>
 
           <div className="flex items-center justify-center gap-3 mt-4 text-xs muted" aria-label={t.rounds}>
-            <span>{t.level} {stats.level} · <span dir="ltr">{bpm} BPM</span></span>
-            <span className="flex gap-1.5" dir="ltr">
+            <span>{t.level} {stats.level} · {bpm} BPM</span>
+            <span className="flex gap-1.5">
               {Array.from({ length: ROUNDS_PER_LEVEL }).map((_, i) => (
                 <span key={i} className={`h-1.5 w-6 rounded-full ${i + 1 < stats.round ? 'bg-[var(--ok)]' : i + 1 === stats.round ? 'bg-[var(--amber)]' : 'bg-[var(--line)]'}`} />
               ))}
@@ -648,7 +591,7 @@ export default function Game() {
           </div>
 
           <div className="flex-1 flex flex-col items-center justify-center gap-5">
-            <div key={board.key} className="grid grid-cols-4 gap-2 sm:gap-3 w-full max-w-2xl animate-fade" dir={t.dir}>
+            <div key={board.key} className="grid grid-cols-4 gap-2 sm:gap-3 w-full max-w-2xl animate-fade">
               {board.seq.map((ci, i) => {
                 const card = board.cards[ci];
                 const hit = hits[i];
@@ -656,13 +599,13 @@ export default function Game() {
                 return (
                   <div key={i} data-testid="tile" data-word={card.word} className={`tile aspect-square ${cls}`}>
                     <span className="emoji text-[2.5rem] sm:text-6xl leading-none">{card.emoji}</span>
-                    {(board.labels || step === 'result') && <span className="mt-1.5 text-xs sm:text-base font-medium" dir="auto">{card.word}</span>}
+                    {(board.labels || step === 'result') && <span className="mt-1.5 text-xs sm:text-base font-medium">{card.word}</span>}
                   </div>
                 );
               })}
             </div>
 
-            <div className="min-h-[5.5rem] text-center">
+            <div className="min-h-[5.5rem] text-center w-full">
               {step === 'intro' && <div className="title text-6xl tabular-nums text-[var(--amber)]">{count}</div>}
               {step === 'say' && <div className="text-3xl font-semibold text-[var(--amber)]">{t.sayNow}</div>}
               {step === 'judging' && <div className="text-xl muted">{t.judging}</div>}
@@ -671,21 +614,26 @@ export default function Game() {
                   <div className={`text-3xl font-semibold ${verdict.pass ? 'text-[var(--ok)]' : 'text-[var(--bad)]'}`}>{verdict.count === TILES ? t.perfect : verdict.pass ? t.passed : t.failed}</div>
                   <div className="mt-1 muted">
                     {t.score(verdict.count, TILES)}{verdict.onBeat !== null && <> · {t.onBeat(verdict.onBeat, TILES)}</>}
+                    {' · '}{t.accuracy} {Math.round(verdict.tiles.reduce((a, x) => a + x.acc, 0) / TILES)}%
                   </div>
+                  <RoundReport tiles={verdict.tiles} t={t} />
+                  <button onClick={continueRound} className="btn-primary mt-3" data-testid="continue" autoFocus>
+                    <Play size={16} />{stats.lives <= 0 ? t.seeGameReport : t.next}
+                  </button>
                 </div>
               )}
-              {step !== 'intro' && liveHeard && <p className="mt-1 muted text-sm" dir="auto">{t.heard} {liveHeard}</p>}
+              {step !== 'intro' && step !== 'result' && liveHeard && <p className="mt-1 muted text-sm">{t.heard} {liveHeard}</p>}
             </div>
           </div>
 
           <footer className="space-y-1">
             <Waveform analyser={analyser} level={micLevel} active={step === 'say'} getLevel={IS_NATIVE ? nativeLevel : undefined} />
             <div className="flex items-center justify-center gap-1.5 text-xs muted">
-              <Mic size={13} />{DESKTOP ? t.footDesktop : engine === 'whisper' ? `Whisper · ${model.device === 'webgpu' ? 'WebGPU' : 'WASM'}` : speech.status === 'listening' || speech.status === 'restarting' ? t.footListening(speech.local) : t.footStarting}
+              <Mic size={13} />{DESKTOP ? t.footDesktop : speech.status === 'listening' || speech.status === 'restarting' ? t.footListening(speech.local) : t.footStarting}
             </div>
             {env.debug && (
               <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyTranscript(debugText, true); setDebugText(''); }}>
-                <input data-testid="debug-input" value={debugText} onChange={(e) => setDebugText(e.target.value)} className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2" placeholder="debug: type what you'd say" dir="auto" />
+                <input data-testid="debug-input" value={debugText} onChange={(e) => setDebugText(e.target.value)} className="flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2" placeholder="debug: type what you'd say" />
               </form>
             )}
           </footer>
@@ -700,23 +648,16 @@ export default function Game() {
           <div className="grid grid-cols-3 gap-3 w-full max-w-md">
             <div className="stat"><div className="stat-n text-[var(--amber)]">{stats.score}</div><div className="stat-l">{t.points}</div></div>
             <div className="stat"><div className="stat-n">{stats.level}</div><div className="stat-l">{t.level}</div></div>
-            <div className="stat"><div className="stat-n">{stats.bestPerfect}</div><div className="stat-l">{t.perfectStreak}</div></div>
+            <div className="stat"><div className="stat-n">{stats.bestPerfect}</div><div className="stat-l">{runner ? t.bestStreak : t.perfectStreak}</div></div>
           </div>
-          {missed.length > 0 && (
-            <div className="panel w-full max-w-md space-y-3">
-              <p className="label inline-flex items-center gap-1.5"><Volume size={14} />{t.missedTitle}</p>
-              {missed.slice(-3).map((cards, k) => (
-                <div key={k} className="flex justify-center gap-2" dir="ltr">
-                  {cards.map((cd) => (
-                    <button key={cd.word} onClick={() => speak(cd.word, L.lang)} className="tile w-20 h-20 hover:border-[var(--amber)]">
-                      <span className="emoji text-3xl leading-none">{cd.emoji}</span>
-                      <span className="mt-1 text-xs font-medium" dir="auto">{cd.word}</span>
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
+          {runner ? (
+            <>
+              <p className="label">{t.runnerReport}</p>
+              <RunnerSummary rows={runner.rows} t={t} />
+              <RunnerColorReport rows={runner.rows} t={t} />
+              <RunnerMistakes rows={runner.rows} t={t} />
+            </>
+          ) : <GameReport stats={wordStats} t={t} />}
           <div className="flex flex-wrap justify-center gap-3">
             <button onClick={startGame} className="btn-primary"><Rotate size={16} />{t.playAgain}</button>
             <button onClick={share} className="btn-secondary"><Share size={16} />{t.challenge}</button>
@@ -728,4 +669,79 @@ export default function Game() {
       )}
     </main>
   );
+}
+
+let levelBuf: Float32Array | null = null;
+/** 0..1 level from an analyser (browser runner meter). */
+function micLevelOf(an: AnalyserNode | null): number {
+  if (!an) return 0;
+  if (!levelBuf || levelBuf.length !== an.fftSize) levelBuf = new Float32Array(an.fftSize);
+  return Math.min(1, rmsOf(an, levelBuf) * 8);
+}
+
+const errColor = (err: number) => (err <= 20 ? 'text-[var(--ok)]' : err <= 50 ? 'text-[var(--amber)]' : 'text-[var(--bad)]');
+
+/** Table of the round's 8 tiles: word, what was heard, error %. */
+function RoundReport({ tiles, t }: { tiles: TileReport[]; t: Strings }) {
+  return (
+    <div className="panel mt-3 w-full max-w-md mx-auto text-sm text-start">
+      <p className="label mb-2">{t.roundReport}</p>
+      <table className="w-full">
+        <thead><tr className="muted text-xs"><th className="text-start font-normal">{t.colWord}</th><th className="text-start font-normal">{t.colHeard}</th><th className="text-end font-normal">{t.colError}</th></tr></thead>
+        <tbody>
+          {tiles.map((x, i) => (
+            <tr key={i} className="border-t border-[var(--line)]">
+              <td className="py-1"><button onClick={() => speak(x.word)} className="inline-flex items-center gap-1.5"><span className="emoji">{x.emoji}</span><span>{x.word}</span></button></td>
+              <td className={`py-1 ${x.ok ? 'muted' : 'text-[var(--bad)]'}`}>{x.ok ? '✓' : x.heard || t.nothingHeard}</td>
+              <td className={`py-1 text-end tabular-nums ${errColor(100 - x.acc)}`}>{100 - x.acc}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Whole game, worst words first: tries, misses, average error %, and what the word was heard as. */
+function GameReport({ stats, t }: { stats: WordStat[]; t: Strings }) {
+  if (!stats.length) return null;
+  const tries = stats.reduce((a, w) => a + w.tries, 0);
+  const acc = Math.round(stats.reduce((a, w) => a + w.accSum, 0) / Math.max(1, tries));
+  const misses = stats.reduce((a, w) => a + w.misses, 0);
+  const rows = [...stats].sort((a, b) => (b.tries * 100 - b.accSum) / b.tries - (a.tries * 100 - a.accSum) / a.tries);
+  return (
+    <div className="panel w-full max-w-md text-sm text-start">
+      <p className="label mb-1">{t.gameReport}</p>
+      <p className="mb-2">{t.accuracy}: <span className="font-semibold tabular-nums">{acc}%</span> · {t.colMisses}: <span className="font-semibold tabular-nums">{misses}/{tries}</span></p>
+      <table className="w-full">
+        <thead><tr className="muted text-xs">
+          <th className="text-start font-normal">{t.colWord}</th><th className="font-normal">{t.colTries}</th><th className="font-normal">{t.colMisses}</th>
+          <th className="font-normal">{t.colError}</th><th className="text-start font-normal">{t.colHeard}</th>
+        </tr></thead>
+        <tbody>
+          {rows.map((w) => {
+            const err = Math.round(100 - w.accSum / w.tries);
+            const top = Object.entries(w.heard).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([h, n]) => `${h === '∅' ? t.nothingHeard : h}${n > 1 ? ` ×${n}` : ''}`).join(', ');
+            return (
+              <tr key={w.word} className="border-t border-[var(--line)]">
+                <td className="py-1"><button onClick={() => speak(w.word)} className="inline-flex items-center gap-1.5"><span className="emoji">{w.emoji}</span><span>{w.word}</span></button></td>
+                <td className="py-1 text-center tabular-nums">{w.tries}</td>
+                <td className={`py-1 text-center tabular-nums ${w.misses ? 'text-[var(--bad)]' : 'muted'}`}>{w.misses}</td>
+                <td className={`py-1 text-center tabular-nums ${errColor(err)}`}>{err}%</td>
+                <td className="py-1 muted text-xs">{w.misses ? top : '✓'}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="mt-2 text-xs muted inline-flex items-center gap-1"><Volume size={12} />{t.tapToHear}</p>
+    </div>
+  );
+}
+
+/** "Don't read": only the boards the player missed, so the list stays short. */
+function RunnerMistakes({ rows, t }: { rows: RunnerRow[]; t: Strings }) {
+  const bad = rows.filter((r) => r.outcome !== 'pass');
+  if (!bad.length) return <p className="text-[var(--ok)]">{t.noMistakes}</p>;
+  return (<><p className="label">{t.missedBoards(bad.length)}</p><RunnerTable rows={bad} t={t} /></>);
 }

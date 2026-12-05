@@ -4,7 +4,6 @@ import { normalize, matchWord, metaphone } from '../lib/matcher.mjs';
 
 test('normalize', () => {
   assert.equal(normalize('  Worcester-Shire! '), 'worcestershire');
-  assert.equal(normalize('الْمُسْتَشْفَى', 'ar'), 'مستشفي');
 });
 test('exact & variants', () => {
   assert.ok(matchWord('worcester shire', 'Worcestershire').ok);
@@ -21,11 +20,6 @@ test('levenshtein 80%', () => {
 test('phonetic', () => {
   assert.equal(metaphone('knight'), metaphone('night'));
   assert.ok(matchWord('fone', 'phone').ok);
-});
-test('arabic', () => {
-  assert.ok(matchWord('المستشفيات', 'مستشفيات', { lang: 'ar-SA' }).ok);
-  assert.ok(matchWord('استراتيجيه', 'استراتيجية', { lang: 'ar-SA' }).ok);
-  assert.ok(!matchWord('سيارة', 'مستشفيات', { lang: 'ar-SA' }).ok);
 });
 test('anti-spam: too many words rejected', () => {
   assert.ok(!matchWord('apple banana cherry grape lemon chocolate pizza', 'chocolate').ok);

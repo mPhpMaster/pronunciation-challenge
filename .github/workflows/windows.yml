@@ -30,103 +30,19 @@ jobs:
         shell: bash
         run: npx next build
 
-      - name: Get whisper.cpp (Windows build) and models
-        shell: pwsh
-        run: |
-          # newest release that actually ships Windows binaries (some releases have none)
-          $rels = gh api "repos/ggml-org/whisper.cpp/releases?per_page=15" | ConvertFrom-Json
-          $rel = $rels | Where-Object { $_.assets.name -match 'x64.*\.zip$' } | Select-Object -First 1
-          if (-not $rel) { $rels | ForEach-Object { "$($_.tag_name): $($_.assets.name -join ', ')" }; throw "no release with Windows binaries" }
-          $tag = $rel.tag_name; $names = $rel.assets.name
-          "release $tag assets:"; $names
-          # plain CPU build for 64-bit Windows (not the CUDA / BLAS / Vulkan variants)
-          $zip = $names | Where-Object { $_ -match '^whisper-bin-x64\.zip$' } | Select-Object -First 1
-          if (-not $zip) { $zip = $names | Where-Object { $_ -match 'x64' -and $_ -match '\.zip$' -and $_ -notmatch 'cublas|cuda|blas|vulkan|openvino|arm' } | Select-Object -First 1 }
-          if (-not $zip) { throw "no Windows x64 zip in release $tag" }
-          "using $zip"
-          gh release download $tag -R ggml-org/whisper.cpp --pattern $zip -D wbin
-          Expand-Archive "wbin/$zip" -DestinationPath wbin/x
-          $server = Get-ChildItem wbin/x -Recurse -Filter whisper-server.exe | Select-Object -First 1
-          if (-not $server) { Get-ChildItem wbin/x -Recurse | Select-Object FullName; throw "whisper-server.exe not found" }
-          New-Item -ItemType Directory -Force whisper | Out-Null
-          Copy-Item "$($server.DirectoryName)\*" whisper -Recurse
-          $base = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
-          curl.exe -sSL -o whisper/ggml-base.en-q5_1.bin "$base/ggml-base.en-q5_1.bin"
-          curl.exe -sSL -o whisper/ggml-base-q5_1.bin "$base/ggml-base-q5_1.bin"
-          # Silero voice detection (0.9 MB): no text from noise instead of made-up sentences
-          curl.exe -sSL -o whisper/ggml-silero-v5.1.2.bin "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin"
-          Get-ChildItem whisper | Select-Object Name, Length
-          "WHISPER_TAG=$tag" >> $env:GITHUB_ENV
-
-      # whisper.cpp does not ship a Vulkan build for Windows, so build one from the same release.
-      # Vulkan runs Whisper on the graphics card (NVIDIA, AMD or Intel): about 5x faster than the CPU.
-      # The app falls back to the CPU build in whisper/ when this one cannot run.
-      - name: Install Vulkan SDK
-        uses: jakoch/install-vulkan-sdk-action@v1
-        with:
-          vulkan_version: latest
-          install_runtime: true
-          cache: true
-          stripdown: true
-
-      - name: Build whisper.cpp with Vulkan (graphics card)
-        shell: pwsh
-        run: |
-          git clone --depth 1 --branch $env:WHISPER_TAG https://github.com/ggml-org/whisper.cpp wsrc
-          cmake -S wsrc -B wsrc/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON `
-            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF `
-            -DWHISPER_SDL2=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
-          if ($LASTEXITCODE) { throw "cmake configure failed" }
-          cmake --build wsrc/build --config Release --target whisper-server -j 4
-          if ($LASTEXITCODE) { throw "cmake build failed" }
-          $srv = Get-ChildItem wsrc/build -Recurse -Filter whisper-server.exe | Select-Object -First 1
-          if (-not $srv) { throw "whisper-server.exe was not built" }
-          New-Item -ItemType Directory -Force whisper-gpu | Out-Null
-          Copy-Item "$($srv.DirectoryName)\*.exe", "$($srv.DirectoryName)\*.dll" whisper-gpu
-          Get-ChildItem whisper-gpu | Select-Object Name, Length
-          if (-not (Test-Path whisper-gpu/ggml-vulkan.dll)) { throw "ggml-vulkan.dll missing" }
-
-      - name: Smoke test speech recognition on Windows
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Speech
-          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-          $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
-          $tts.Rate = -2
-          $tts.SetOutputToWaveFile("$PWD\test.wav", $fmt)
-          $tts.Speak("cat. hat. bat. cat. hat. hat. bat. cat.")
-          $tts.Dispose()
-          # the runner has no graphics card, so the Vulkan build must also work on the CPU alone
-          foreach ($dir in 'whisper', 'whisper-gpu') {
-            "== $dir"
-            $p = Start-Process -FilePath "$dir\whisper-server.exe" -ArgumentList "-m whisper\ggml-base.en-q5_1.bin --host 127.0.0.1 --port 8765 -t 4 -l en --vad -vm whisper\ggml-silero-v5.1.2.bin -vp 300 -vspd 100 -vsd 300" -PassThru -NoNewWindow
-            $up = $false
-            for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
-            if (-not $up) { throw "$dir whisper-server did not start" }
-            $sw = [Diagnostics.Stopwatch]::StartNew()
-            $plain = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0
-            "plain:  $plain  ($($sw.ElapsedMilliseconds) ms)"
-            $sw.Restart()
-            $prompted = curl.exe -s http://127.0.0.1:8765/inference -F file=@test.wav -F response_format=json -F temperature=0 -F language=en -F "prompt=cat, hat, bat, rat."
-            "prompt: $prompted  ($($sw.ElapsedMilliseconds) ms)"
-            Stop-Process $p.Id
-            Start-Sleep 1
-            if ($prompted -notmatch '"text"') { throw "$dir returned no transcription" }
-          }
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       # Pronunciation checker (Pronunciada, pron/pron_server.py) as a standalone exe with its model,
-      # so it works offline on the player's PC. English and Korean; Arabic stays on Whisper.
+      # so it works offline on the player's PC.
       - name: Build pronunciation checker
         shell: bash
         env:
           PRONUNCIADA_CACHE: ${{ github.workspace }}/pron-cache
         run: |
           pip install -q -r pron/requirements.txt pyinstaller
-          python -c "import sys; sys.path.insert(0, 'pron'); import pron_server as p; p.warm('en'); p.warm('ko'); print('model cached')"
+          python -c "import sys; sys.path.insert(0, 'pron'); import pron_server as p; p.warm('en'); print('model cached')"
           pyinstaller --noconfirm --log-level WARN --onedir --name pron-server \
             --collect-all pronunciada --collect-all onnxruntime --collect-all kaldi_native_fbank \
             --collect-all soundfile --collect-all _soundfile_data pron/pron_server.py
@@ -140,11 +56,11 @@ jobs:
         run: |
           Add-Type -AssemblyName System.Speech
           $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-          foreach ($w in 'hat', 'cat', 'rock', 'clock', 'tree', 'key') {
+          foreach ($w in 'hat', 'cat', 'rock', 'clock', 'tree', 'key', 'red', 'yellow', 'blue', 'green', 'pink', 'orange', 'purple') {
             $tts = New-Object System.Speech.Synthesis.SpeechSynthesizer
             $tts.SetOutputToWaveFile("$PWD\w-$w.wav", $fmt); $tts.Speak($w); $tts.Dispose()
           }
-          python pron/smoke.py pron-dist/pron-server.exe "w-hat.wav=en:hat|cat|bat|rat" "w-cat.wav=en:cat|hat|bat|rat" "w-rock.wav=en:rock|clock|sock|lock" "w-clock.wav=en:clock|rock|sock|lock" "w-tree.wav=en:tree|bee|key|tea" "w-key.wav=en:key|bee|tree|tea"
+          python pron/smoke.py pron-dist/pron-server.exe "w-hat.wav=en:hat|cat|bat|rat" "w-cat.wav=en:cat|hat|bat|rat" "w-rock.wav=en:rock|clock|sock|lock" "w-clock.wav=en:clock|rock|sock|lock" "w-tree.wav=en:tree|bee|key|tea" "w-key.wav=en:key|bee|tree|tea" "w-red.wav=en:red|yellow|blue|green|pink|orange|purple" "w-yellow.wav=en:yellow|red|blue|green|pink|orange|purple" "w-blue.wav=en:blue|red|yellow|green|pink|orange|purple" "w-green.wav=en:green|red|yellow|blue|pink|orange|purple" "w-pink.wav=en:pink|red|yellow|blue|green|orange|purple" "w-orange.wav=en:orange|red|yellow|blue|green|pink|purple" "w-purple.wav=en:purple|red|yellow|blue|green|pink|orange"
           if ($LASTEXITCODE) { throw "pronunciation checker smoke test failed" }
 
       - name: Package installer
@@ -165,4 +81,4 @@ jobs:
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag already exists"; exit 0; fi
           gh release create "$tag" dist-electron/*.exe --target "$GITHUB_SHA" \
             --title "Pronunciation Challenge $tag (Windows)" \
-            --notes "برنامج ويندوز للعبة. حمّل PronunciationChallenge-Setup.exe وشغّله. ويندوز بيحذّرك لأن البرنامج غير موقّع: اضغط More info ثم Run anyway. التعرف على الكلام يشتغل على الكمبيوتر نفسه: Pronunciada يفحص النطق بالإنجليزي والكوري، وwhisper.cpp للعربي."
+            --notes "Windows app. Download PronunciationChallenge-Setup.exe and run it. Windows warns because the app is not signed: click More info, then Run anyway. English only. Pronunciation is checked on your PC by Pronunciada (no Whisper, no internet). Two modes: say it on the beat, and Don't read."

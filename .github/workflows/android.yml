@@ -23,7 +23,6 @@ jobs:
         run: npx next build
       - name: Copy into the Android project
         run: |
-          rm -rf out/ort   # Whisper runtime is not used inside the app
           npx cap sync android
       - name: Build APK
         working-directory: android

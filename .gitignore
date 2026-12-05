@@ -1,9 +1,8 @@
 node_modules
 .next
 out
-public/ort
 *.tsbuildinfo
-whisper/
-whisper-gpu/
+pron-dist/
+pron-cache/
 dist-electron/
 *.whl

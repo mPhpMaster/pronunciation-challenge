@@ -2,7 +2,7 @@ name: Pronunciation checker eval
 
 on:
   push:
-    branches: [pronunciada]
+    branches: [main]
     paths: ['pron/**', 'lib/sets.ts', '.github/workflows/pron-eval.yml']
   workflow_dispatch:
 
