@@ -1,7 +1,7 @@
 """Offline check of the pronunciation checker on synthetic speech (CI, Linux, espeak-ng).
 
-For every English and Korean family in lib/sets.ts: say each word with espeak-ng, score the clip
-against every word in its family, and count how often the spoken word wins, plus silence/noise.
+For every English and Korean family in lib/sets.ts: say each word with espeak-ng and match the clip
+against its family; also a word from another family, silence and noise (must be rejected).
 """
 import os
 import re
@@ -14,7 +14,7 @@ import numpy as np
 import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(__file__))
-from pron_server import score_words  # noqa: E402
+from pron_server import match_words  # noqa: E402
 
 src = open(os.path.join(os.path.dirname(__file__), "..", "lib", "sets.ts"), encoding="utf-8").read()
 
@@ -35,27 +35,34 @@ def say(word: str, voice: str, speed: int) -> np.ndarray:
     return np.concatenate([pad, wav, pad])
 
 
-total = {}
 for lang, name, voice in (("en", "EN", "en-us"), ("ko", "KO", "ko")):
-    ok = n = 0
-    margins, times = [], []
-    for fam in families(name):
+    fams = families(name)
+    good_gap, wrong_gap, rej_gap, times = [], [], [], []
+    top = n = 0
+    for fi, fam in enumerate(fams):
         for speed in (140, 190):
             for i, w in enumerate(fam):
                 wav = say(w, voice, speed)
                 t0 = time.perf_counter()
-                p = score_words(lang, wav, fam)
+                r = match_words(lang, wav, fam)
                 times.append((time.perf_counter() - t0) * 1000)
-                best = int(np.argmax(p))
-                other = max([q for j, q in enumerate(p) if j != i] or [0])
-                hit = best == i and p[i] >= 0.5
-                ok += hit
+                best = int(np.argmax(r["post"]))
+                top += best == i
                 n += 1
-                margins.append(p[i] - other)
-                print(f"{lang} {speed} {w:8s} {'OK ' if hit else 'BAD'} " + " ".join(f"{x}:{q:.2f}" for x, q in zip(fam, p)))
-    sil = score_words(lang, np.zeros(16000, np.float32), families(name)[0])
-    noise = score_words(lang, (np.random.default_rng(0).standard_normal(16000) * 0.02).astype(np.float32), families(name)[0])
-    print(f"== {lang}: {ok}/{n} correct word wins with p>=0.5; median margin {np.median(margins):.2f}; "
-          f"median {np.median(times):.0f} ms per family; silence {sil}; noise {noise}")
-    total[lang] = (ok, n)
-print("SUMMARY", total)
+                good_gap.append(r["gap"][i])
+                print(f"{lang} {speed} {w:8s} {'OK ' if best == i else 'BAD'} gap {r['gap'][i]:.2f} "
+                      + " ".join(f"{x}:{q:.2f}" for x, q in zip(fam, r["post"])))
+            other = fams[(fi + 3) % len(fams)][0]
+            r = match_words(lang, say(other, voice, speed), fam)
+            wrong_gap.append(min(r["gap"]))
+            print(f"{lang} {speed} other '{other}' vs {fam}: min gap {min(r['gap']):.2f}")
+    rng = np.random.default_rng(0)
+    for clip in (np.zeros(20000, np.float32), (rng.standard_normal(20000) * 0.02).astype(np.float32),
+                 (rng.standard_normal(20000) * 0.1).astype(np.float32)):
+        r = match_words(lang, clip, fams[0])
+        rej_gap.append(min(r["gap"]))
+    q = lambda a, p: float(np.percentile(a, p))  # noqa: E731
+    print(f"== {lang}: right word on top {top}/{n}; {np.median(times):.0f} ms per clip\n"
+          f"   gap of the said word: median {q(good_gap, 50):.2f}, 90% {q(good_gap, 90):.2f}, max {max(good_gap):.2f}\n"
+          f"   gap for a word from another family: min {min(wrong_gap):.2f}, 10% {q(wrong_gap, 10):.2f}, median {q(wrong_gap, 50):.2f}\n"
+          f"   gap for silence / noise: {rej_gap}")

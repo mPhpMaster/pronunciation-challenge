@@ -6,7 +6,7 @@ would accept the clip as that word. The game sends one beat of audio and the rou
 words (cat, hat, bat, rat) and gets one probability per word back.
 
 POST /score?lang=en&words=cat|hat|bat   body: float32 little-endian mono samples at 16 kHz
-  -> {"probs": [0.91, 0.12, 0.08], "ms": 41}
+  -> {"post": [0.91, 0.06, 0.03], "gap": [0.21, 0.35, 0.40], "frames": 60, "ms": 41}
 GET  /health -> {"ok": true, "langs": ["en", "ko"]}
 """
 import json
@@ -28,16 +28,50 @@ def scorer(lang: str) -> Scorer:
     return _scorers[lang]
 
 
-def score_words(lang: str, wav: np.ndarray, words: list[str]) -> list[float]:
+_lat_cache: dict = {}
+
+
+def _lattice(lang: str, word: str):
+    key = (lang, word)
+    if key not in _lat_cache:
+        from pronunciada.lattice import build_lattice, slots_from_reference
+        ref = scorer(lang).g2p(word)
+        _lat_cache[key] = build_lattice(slots_from_reference(ref)) if ref.phones else None
+    return _lat_cache[key]
+
+
+def match_words(lang: str, wav: np.ndarray, words: list[str]) -> dict:
+    """Which of `words` was said, from the sounds the speech model heard.
+
+    For every word: the log-likelihood of the clip given that word's sounds (full CTC sum over
+    alignments on Pronunciada's adapted posteriors). `post` is the share of each word among the
+    candidates (the words compete with each other, like cat / hat / bat). `gap` is how far the
+    best word is from the best sounds the model heard at all, per 20 ms frame: small when the
+    clip really is one of the words, large for silence, noise or another word.
+    """
+    from pronunciada.align import emission_table, forward_log
+    from pronunciada.audio import load_audio
+
     s = scorer(lang)
-    out = []
+    wav = load_audio(np.asarray(wav, np.float32))
+    lpa = s._posteriors(wav, {})[0]  # noqa: SLF001  (adapted log-posteriors, [T, V])
+    T = int(lpa.shape[0])
+    tab = emission_table(lpa)
+    V = tab.shape[1] - 2
+    free = float(tab[:, :V + 1].max(axis=1).sum())
+    L = []
     for w in words:
-        try:
-            out.append(round(float(s.score(wav, w).prob), 4))
-        except Exception as e:  # a word the text front-end cannot read: never a match
-            print(f"score {w!r} failed: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-            out.append(0.0)
-    return out
+        lat = _lattice(lang, w)
+        L.append(float(forward_log(lat, tab)[0]) if lat is not None and T > 0 else float("-inf"))
+    L = np.asarray(L)
+    finite = np.isfinite(L)
+    post = np.zeros(len(L))
+    if finite.any():
+        m = L[finite].max()
+        e = np.where(finite, np.exp(L - m), 0.0)
+        post = e / e.sum()
+    gap = [round((free - x) / max(T, 1), 3) if np.isfinite(x) else 99.0 for x in L]
+    return {"post": [round(float(p), 4) for p in post], "gap": gap, "frames": T}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -69,10 +103,11 @@ class Handler(BaseHTTPRequestHandler):
         wav = np.frombuffer(self.rfile.read(n), dtype="<f4").astype(np.float32)
         t0 = time.perf_counter()
         try:
-            probs = score_words(lang, wav, words)
+            out = match_words(lang, wav, words)
         except Exception as e:
             return self._send(500, {"error": f"{type(e).__name__}: {e}"})
-        self._send(200, {"probs": probs, "ms": round((time.perf_counter() - t0) * 1000)})
+        out["ms"] = round((time.perf_counter() - t0) * 1000)
+        self._send(200, out)
 
     def log_message(self, fmt, *args):  # keep the app log short
         pass
@@ -81,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
 def warm(lang: str) -> None:
     t = np.arange(16000) / 16000.0
     tone = (0.2 * np.sin(np.pi * t) * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
-    score_words(lang, tone, ["cat" if lang == "en" else "곰"])
+    match_words(lang, tone, ["cat", "hat"] if lang == "en" else ["곰", "공"])
 
 
 def main() -> None:
